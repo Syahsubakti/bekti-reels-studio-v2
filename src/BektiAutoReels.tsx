@@ -62,35 +62,35 @@ const ACCENTS: Record<
   amber: {
     main: "#F59E0B",
     soft: "#FEF3C7",
-    glow: "rgba(245, 158, 11, 0.36)",
+    glow: "rgba(245, 158, 11, 0.34)",
     bgTop: "#241706",
     bgMid: "#0B1120",
   },
   cyan: {
     main: "#38BDF8",
     soft: "#E0F2FE",
-    glow: "rgba(56, 189, 248, 0.36)",
+    glow: "rgba(56, 189, 248, 0.34)",
     bgTop: "#062138",
     bgMid: "#071022",
   },
   emerald: {
     main: "#10B981",
     soft: "#D1FAE5",
-    glow: "rgba(16, 185, 129, 0.36)",
+    glow: "rgba(16, 185, 129, 0.34)",
     bgTop: "#05261F",
     bgMid: "#071220",
   },
   crimson: {
     main: "#F43F5E",
     soft: "#FFE4E6",
-    glow: "rgba(244, 63, 94, 0.36)",
+    glow: "rgba(244, 63, 94, 0.34)",
     bgTop: "#2B0917",
     bgMid: "#0C0E1D",
   },
   gold: {
     main: "#FACC15",
     soft: "#FEF9C3",
-    glow: "rgba(250, 204, 21, 0.38)",
+    glow: "rgba(250, 204, 21, 0.36)",
     bgTop: "#261E06",
     bgMid: "#0B1120",
   },
@@ -110,12 +110,10 @@ const AMBIENT_DOTS = [
   { x: 950, y: 360, r: 7, speed: 1.5, phase: 1.4 },
   { x: 170, y: 740, r: 6, speed: 1.1, phase: 2.5 },
   { x: 900, y: 780, r: 5, speed: 1.7, phase: 0.9 },
-  { x: 140, y: 1180, r: 8, speed: 1.3, phase: 3.1 },
+  { x: 140, y: 1180, r: 7, speed: 1.3, phase: 3.1 },
   { x: 920, y: 1120, r: 6, speed: 1.4, phase: 4.2 },
-  { x: 520, y: 460, r: 4, speed: 1.6, phase: 1.9 },
-  { x: 760, y: 520, r: 5, speed: 1.35, phase: 5.0 },
   { x: 310, y: 1020, r: 4, speed: 1.55, phase: 2.1 },
-  { x: 780, y: 1290, r: 7, speed: 1.15, phase: 3.8 },
+  { x: 780, y: 1290, r: 6, speed: 1.15, phase: 3.8 },
 ];
 
 const VectorSceneStage: React.FC<{
@@ -128,9 +126,10 @@ const VectorSceneStage: React.FC<{
   const sceneDurFrames = Math.max(20, Math.round((scene.end - scene.start) * fps));
 
   const fadeIn = interpolate(localFrame, [0, 5], [0, 1], { extrapolateRight: "clamp" });
-  const flashOpacity = interpolate(localFrame, [0, 6], [0.24, 0], {
-    extrapolateRight: "clamp",
-  });
+  const flashOpacity =
+    localFrame < 6
+      ? interpolate(localFrame, [0, 6], [0.16, 0], { extrapolateRight: "clamp" })
+      : 0;
 
   const enterSpring = spring({
     frame: localFrame,
@@ -147,7 +146,7 @@ const VectorSceneStage: React.FC<{
   const beatCycle = (t % 1.25) / 1.25;
   const beatPunch = 1.0 + Math.pow(1.0 - beatCycle, 4) * 0.045;
   const shockScale = interpolate(beatCycle, [0, 1], [0.72, 1.36]);
-  const shockOpacity = interpolate(beatCycle, [0, 0.15, 1], [0, 0.42, 0]);
+  const shockOpacity = interpolate(beatCycle, [0, 0.15, 1], [0, 0.38, 0]);
 
   const isSimulator = Boolean(scene.simulator && scene.simulator !== "custom_svg");
 
@@ -242,26 +241,28 @@ const VectorSceneStage: React.FC<{
 
   return (
     <AbsoluteFill style={{ opacity: fadeIn }}>
+      {/* Latar atmosfer sains bersih (CPU-friendly) */}
       <AbsoluteFill
         style={{
           background: `radial-gradient(circle at 50% 45%, ${accent.glow} 0%, ${accent.bgTop} 38%, ${accent.bgMid} 74%, #030712 100%)`,
         }}
       />
 
+      {/* Grid titik halus statis (hemat beban CPU) */}
       <AbsoluteFill
         style={{
-          backgroundImage: `radial-gradient(rgba(255,255,255,0.10) 1.5px, transparent 1.5px)`,
-          backgroundSize: "46px 46px",
-          backgroundPosition: `${(localFrame * 0.8) % 46}px ${(localFrame * 1.1) % 46}px`,
-          opacity: 0.55,
+          backgroundImage: `radial-gradient(rgba(255,255,255,0.09) 1.5px, transparent 1.5px)`,
+          backgroundSize: "48px 48px",
+          opacity: 0.5,
         }}
       />
 
+      {/* Partikel bokeh ringan tanpa box-shadow berat */}
       <AbsoluteFill style={{ pointerEvents: "none" }}>
         {AMBIENT_DOTS.map((d, idx) => {
-          const dy = Math.sin(t * d.speed * 1.4 + d.phase) * 26;
-          const dx = Math.cos(t * d.speed + d.phase) * 16;
-          const op = 0.20 + (Math.sin(t * 3.0 + d.phase) + 1) * 0.20;
+          const dy = Math.sin(t * d.speed * 1.4 + d.phase) * 24;
+          const dx = Math.cos(t * d.speed + d.phase) * 14;
+          const op = 0.22 + (Math.sin(t * 3.0 + d.phase) + 1) * 0.20;
           return (
             <div
               key={idx}
@@ -274,7 +275,6 @@ const VectorSceneStage: React.FC<{
                 borderRadius: "50%",
                 backgroundColor: idx % 2 === 0 ? accent.soft : accent.main,
                 opacity: op,
-                boxShadow: `0 0 ${d.r * 3}px ${accent.main}`,
               }}
             />
           );
@@ -300,7 +300,7 @@ const VectorSceneStage: React.FC<{
               style={{
                 padding: "8px 20px",
                 borderRadius: 999,
-                background: "rgba(6, 14, 28, 0.88)",
+                background: "rgba(6, 14, 28, 0.94)",
                 border: `2px solid ${accent.main}`,
                 color: "#FFFFFF",
                 fontSize: 21,
@@ -308,7 +308,6 @@ const VectorSceneStage: React.FC<{
                 letterSpacing: 0.9,
                 transform: `scale(${tag1Spring})`,
                 opacity: tag1Spring,
-                boxShadow: `0 6px 20px rgba(0,0,0,0.45)`,
               }}
             >
               ⚡ {microTags[0]}
@@ -326,7 +325,6 @@ const VectorSceneStage: React.FC<{
                 letterSpacing: 0.9,
                 transform: `scale(${tag2Spring})`,
                 opacity: tag2Spring,
-                boxShadow: `0 6px 20px ${accent.glow}`,
               }}
             >
               ★ {microTags[1]}
@@ -366,7 +364,6 @@ const VectorSceneStage: React.FC<{
                   border: `3px solid ${accent.main}`,
                   transform: `scale(${shockScale})`,
                   opacity: shockOpacity,
-                  boxShadow: `0 0 24px ${accent.glow}`,
                 }}
               />
               <div
@@ -383,13 +380,7 @@ const VectorSceneStage: React.FC<{
           )}
 
           {isSimulator ? (
-            <div
-              style={{
-                width: "100%",
-                height: "100%",
-                filter: "drop-shadow(0 18px 34px rgba(0,0,0,0.62))",
-              }}
-            >
+            <div style={{ width: "100%", height: "100%" }}>
               <ScienceSimulator
                 simulator={scene.simulator!}
                 localFrame={localFrame}
@@ -424,7 +415,6 @@ const VectorSceneStage: React.FC<{
                     height: "100%",
                     transform: `translate(${mainTx}px, ${mainTy}px) scale(${mainScale * beatPunch}) rotate(${mainRot}deg)`,
                     opacity: enterSpring,
-                    filter: "drop-shadow(0 18px 28px rgba(0,0,0,0.58))",
                   }}
                   dangerouslySetInnerHTML={{ __html: scene.svg_main }}
                 />
@@ -452,7 +442,7 @@ const VectorSceneStage: React.FC<{
         </div>
       </div>
 
-      {/* WIDGET INFOGRAFIS */}
+      {/* WIDGET INFOGRAFIS TANPA BACKDROP BLUR (CEPAT DI CPU) */}
       {layout === "compare_split" && scene.compare_left && scene.compare_right ? (
         <div
           style={{
@@ -473,9 +463,8 @@ const VectorSceneStage: React.FC<{
               flex: 1,
               padding: "20px 18px",
               borderRadius: 24,
-              background: "rgba(244, 63, 94, 0.18)",
-              border: "2px solid rgba(244, 63, 94, 0.72)",
-              backdropFilter: "blur(12px)",
+              background: "rgba(38, 12, 22, 0.94)",
+              border: "2px solid rgba(244, 63, 94, 0.78)",
               textAlign: "center",
             }}
           >
@@ -501,7 +490,6 @@ const VectorSceneStage: React.FC<{
               justifyContent: "center",
               flexShrink: 0,
               transform: `scale(${beatPunch})`,
-              boxShadow: "0 0 24px rgba(250, 204, 21, 0.55)",
             }}
           >
             VS
@@ -512,9 +500,8 @@ const VectorSceneStage: React.FC<{
               flex: 1,
               padding: "20px 18px",
               borderRadius: 24,
-              background: "rgba(16, 185, 129, 0.18)",
-              border: "2px solid rgba(16, 185, 129, 0.75)",
-              backdropFilter: "blur(12px)",
+              background: "rgba(7, 34, 28, 0.94)",
+              border: "2px solid rgba(16, 185, 129, 0.80)",
               textAlign: "center",
             }}
           >
@@ -537,10 +524,8 @@ const VectorSceneStage: React.FC<{
             right: 84,
             padding: "22px 30px",
             borderRadius: 26,
-            background: "rgba(8, 15, 29, 0.82)",
+            background: "rgba(8, 15, 29, 0.95)",
             border: `2px solid ${accent.main}`,
-            backdropFilter: "blur(14px)",
-            boxShadow: `0 18px 40px rgba(0,0,0,0.45), 0 0 24px ${accent.glow}`,
             transform: `translateY(${interpolate(fxSpring, [0, 1], [32, 0])}px)`,
             opacity: fxSpring,
           }}
@@ -576,7 +561,6 @@ const VectorSceneStage: React.FC<{
                 height: "100%",
                 borderRadius: 999,
                 background: `linear-gradient(90deg, ${accent.main}, #FACC15)`,
-                boxShadow: `0 0 18px ${accent.main}`,
               }}
             />
           </div>
@@ -610,9 +594,8 @@ const VectorSceneStage: React.FC<{
                   gap: 18,
                   padding: "16px 24px",
                   borderRadius: 20,
-                  background: "rgba(8, 16, 30, 0.84)",
+                  background: "rgba(8, 16, 30, 0.95)",
                   border: `1.5px solid ${accent.main}`,
-                  backdropFilter: "blur(12px)",
                   transform: `translateX(${interpolate(itemSpring, [0, 1], [-50, 0])}px)`,
                   opacity: itemSpring,
                 }}
@@ -660,10 +643,8 @@ const VectorSceneStage: React.FC<{
             style={{
               padding: "16px 38px",
               borderRadius: 24,
-              background: "rgba(8, 15, 29, 0.84)",
+              background: "rgba(8, 15, 29, 0.95)",
               border: `2px solid ${accent.main}`,
-              backdropFilter: "blur(14px)",
-              boxShadow: `0 16px 36px rgba(0,0,0,0.5), 0 0 24px ${accent.glow}`,
               display: "flex",
               flexDirection: "column",
               alignItems: "center",
@@ -689,14 +670,16 @@ const VectorSceneStage: React.FC<{
         </div>
       ) : null}
 
-      <AbsoluteFill
-        style={{
-          backgroundColor: accent.main,
-          opacity: flashOpacity,
-          mixBlendMode: "screen",
-          pointerEvents: "none",
-        }}
-      />
+      {/* Kilatan transisi ringan (hanya aktif 6 frame awal) */}
+      {flashOpacity > 0 ? (
+        <AbsoluteFill
+          style={{
+            backgroundColor: accent.main,
+            opacity: flashOpacity,
+            pointerEvents: "none",
+          }}
+        />
+      ) : null}
     </AbsoluteFill>
   );
 };
@@ -793,10 +776,8 @@ export const BektiAutoReels: React.FC = () => {
           right: 44,
           padding: "18px 24px 20px 24px",
           borderRadius: 24,
-          background: "rgba(6, 12, 24, 0.78)",
-          border: "1px solid rgba(255,255,255,0.16)",
-          backdropFilter: "blur(16px)",
-          boxShadow: "0 12px 32px rgba(0,0,0,0.45)",
+          background: "rgba(6, 12, 24, 0.94)",
+          border: "1.5px solid rgba(255,255,255,0.18)",
         }}
       >
         <div
@@ -857,7 +838,6 @@ export const BektiAutoReels: React.FC = () => {
               borderRadius: "50%",
               background: "#FACC15",
               border: "3px solid #04090F",
-              boxShadow: "0 0 18px #FACC15",
             }}
           />
         </div>
@@ -919,7 +899,6 @@ export const BektiAutoReels: React.FC = () => {
               fontWeight: 900,
               letterSpacing: 1.6,
               marginBottom: 12,
-              boxShadow: `0 6px 24px ${accent.glow}`,
             }}
           >
             {activeScene.badge}
@@ -932,7 +911,7 @@ export const BektiAutoReels: React.FC = () => {
               textAlign: "center",
               lineHeight: 1.15,
               color: "#FFFFFF",
-              textShadow: "0 6px 24px rgba(0,0,0,0.85)",
+              textShadow: "0 3px 10px rgba(0,0,0,0.85)",
               maxWidth: 940,
             }}
           >
@@ -961,7 +940,6 @@ export const BektiAutoReels: React.FC = () => {
             style={{
               height: 520,
               objectFit: "contain",
-              filter: "drop-shadow(0 20px 36px rgba(0,0,0,0.85))",
             }}
           />
         </div>
@@ -987,7 +965,6 @@ export const BektiAutoReels: React.FC = () => {
             style={{
               height: 300,
               objectFit: "contain",
-              filter: "drop-shadow(0 14px 26px rgba(0,0,0,0.88))",
             }}
           />
         </div>
@@ -1010,9 +987,8 @@ export const BektiAutoReels: React.FC = () => {
             style={{
               padding: "20px 30px",
               borderRadius: 24,
-              background: "rgba(4, 8, 15, 0.88)",
-              border: "1.5px solid rgba(255,255,255,0.18)",
-              boxShadow: "0 16px 42px rgba(0,0,0,0.72)",
+              background: "rgba(4, 8, 15, 0.94)",
+              border: "1.5px solid rgba(255,255,255,0.20)",
               maxWidth: 960,
               textAlign: "center",
             }}
@@ -1041,9 +1017,6 @@ export const BektiAutoReels: React.FC = () => {
                         ? "#FFFFFF"
                         : "#CBD5E1",
                       transform: isSpeaking ? "scale(1.07)" : "scale(1.0)",
-                      textShadow: isSpeaking
-                        ? "0 0 20px rgba(250,204,21,0.85)"
-                        : "0 2px 6px rgba(0,0,0,0.9)",
                       display: "inline-block",
                     }}
                   >
