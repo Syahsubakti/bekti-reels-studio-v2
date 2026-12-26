@@ -40,7 +40,7 @@ const CalloutPill: React.FC<{
         width={width}
         height={38}
         rx={12}
-        fill="rgba(5, 11, 22, 0.90)"
+        fill="rgba(5, 11, 22, 0.94)"
         stroke={color}
         strokeWidth={2.5}
       />
@@ -127,7 +127,6 @@ const GallbladderBileSim: React.FC<SimulatorProps> = ({
         strokeDasharray="12 12"
       />
 
-      {/* Ruang reaksi bawah (Usus halus / emulsi lemak) */}
       <rect
         x="155"
         y="468"
@@ -139,138 +138,54 @@ const GallbladderBileSim: React.FC<SimulatorProps> = ({
         strokeWidth="4"
       />
 
-      {/* Saluran empedu (Duktus hepatikus, sistikus & koledokus) */}
-      <path
-        d="M 412 225 C 425 268, 444 300, 444 352"
-        fill="none"
-        stroke="#047857"
-        strokeWidth="26"
-        strokeLinecap="round"
-      />
-      <path
-        d="M 412 225 C 425 268, 444 300, 444 352"
-        fill="none"
-        stroke="#34D399"
-        strokeWidth="12"
-        strokeLinecap="round"
-      />
-      <path
-        d="M 342 292 C 392 278, 444 295, 444 352 L 444 505"
-        fill="none"
-        stroke="#047857"
-        strokeWidth="28"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M 342 292 C 392 278, 444 295, 444 352 L 444 505"
-        fill="none"
-        stroke="#6EE7B7"
-        strokeWidth="12"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
+      <path d="M 412 225 C 425 268, 444 300, 444 352" fill="none" stroke="#047857" strokeWidth="26" strokeLinecap="round" />
+      <path d="M 412 225 C 425 268, 444 300, 444 352" fill="none" stroke="#34D399" strokeWidth="12" strokeLinecap="round" />
+      <path d="M 342 292 C 392 278, 444 295, 444 352 L 444 505" fill="none" stroke="#047857" strokeWidth="28" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M 342 292 C 392 278, 444 295, 444 352 L 444 505" fill="none" stroke="#6EE7B7" strokeWidth="12" strokeLinecap="round" strokeLinejoin="round" />
 
-      {/* Organ Hati */}
       <path
         d="M 135 232 C 142 135, 295 108, 435 135 C 535 154, 608 196, 588 238 C 568 272, 465 256, 385 265 C 318 272, 240 314, 175 298 C 142 290, 130 264, 135 232 Z"
         fill="url(#simLiverGrad)"
         stroke="#FCA5A5"
         strokeWidth="5"
       />
-      <path
-        d="M 365 128 C 360 175, 365 222, 378 264"
-        fill="none"
-        stroke="rgba(254, 202, 202, 0.55)"
-        strokeWidth="5"
-        strokeLinecap="round"
-      />
-      <ellipse
-        cx="245"
-        cy="182"
-        rx="72"
-        ry="24"
-        fill="rgba(255,255,255,0.16)"
-        transform="rotate(-12 245 182)"
-      />
+      <path d="M 365 128 C 360 175, 365 222, 378 264" fill="none" stroke="rgba(254, 202, 202, 0.55)" strokeWidth="5" strokeLinecap="round" />
+      <ellipse cx="245" cy="182" rx="72" ry="24" fill="rgba(255,255,255,0.16)" transform="rotate(-12 245 182)" />
 
-      {/* Kantung Empedu Hijau Anatomis berbentuk pir (berkontraksi memeras) */}
-      <g
-        transform={`translate(302 342) scale(${squeeze} ${1 / Math.sqrt(squeeze)}) translate(-302 -342)`}
-      >
+      <g transform={`translate(302 342) scale(${squeeze} ${1 / Math.sqrt(squeeze)}) translate(-302 -342)`}>
         <path
           d="M 346 280 C 368 278, 382 298, 376 328 C 366 372, 326 420, 278 418 C 238 416, 224 382, 240 348 C 258 310, 310 284, 346 280 Z"
           fill="url(#simGallGrad)"
           stroke="#A7F3D0"
           strokeWidth="5"
         />
-        <ellipse
-          cx="278"
-          cy="355"
-          rx="28"
-          ry="13"
-          fill="rgba(255,255,255,0.28)"
-          transform="rotate(-36 278 355)"
-        />
+        <ellipse cx="278" cy="355" rx="28" ry="13" fill="rgba(255,255,255,0.28)" transform="rotate(-36 278 355)" />
       </g>
 
-      {/* Tetesan empedu mengalir turun */}
       {bileDrops.map((d, idx) => (
-        <circle
-          key={idx}
-          cx={d.x}
-          cy={d.y}
-          r={10}
-          fill="#34D399"
-          stroke="#D1FAE5"
-          strokeWidth="3"
-          opacity={d.op}
-        />
+        <circle key={idx} cx={d.x} cy={d.y} r={10} fill="#34D399" stroke="#D1FAE5" strokeWidth="3" opacity={d.op} />
       ))}
 
-      {/* Gumpalan lemak besar mengecil saat diemulsikan */}
-      <circle
-        cx="400"
-        cy="582"
-        r={interpolate(splitProgress, [0, 1], [68, 34])}
-        fill="url(#simFatGrad)"
-        stroke="#FEF9C3"
-        strokeWidth="4"
-      />
+      <circle cx="400" cy="582" r={interpolate(splitProgress, [0, 1], [68, 34])} fill="url(#simFatGrad)" stroke="#FEF9C3" strokeWidth="4" />
 
-      {/* Butiran lemak mikro (micelle) terlapis empedu */}
       {micelles.map((m, idx) => {
         const mx = 400 + m.dx * splitProgress + Math.sin(t * 2.5 + idx) * 6;
         const my = 582 + m.dy * splitProgress + Math.cos(t * 2.2 + idx) * 6;
         return (
           <g key={idx} opacity={interpolate(splitProgress, [0, 0.3], [0, 1])}>
-            <circle
-              cx={mx}
-              cy={my}
-              r={m.r + 5}
-              fill="none"
-              stroke="#34D399"
-              strokeWidth="4"
-              strokeDasharray="6 5"
-            />
+            <circle cx={mx} cy={my} r={m.r + 5} fill="none" stroke="#34D399" strokeWidth="4" strokeDasharray="6 5" />
             <circle cx={mx} cy={my} r={m.r} fill="url(#simFatGrad)" />
           </g>
         );
       })}
 
-      {/* 2 Enzim Lipase aktif (bentuk C pemotong lemak) */}
       {[0, Math.PI].map((offset, idx) => {
         const ex = 400 + Math.cos(enzAngle + offset) * (155 - p * 35);
         const ey = 582 + Math.sin(enzAngle + offset) * 58;
         const mouth = Math.abs(Math.sin(t * 7 + idx)) * 22 + 8;
         return (
           <g key={idx} transform={`translate(${ex} ${ey})`}>
-            <path
-              d={`M 0 0 L 24 ${-mouth} A 26 26 0 1 0 24 ${mouth} Z`}
-              fill="#38BDF8"
-              stroke="#E0F2FE"
-              strokeWidth="3"
-            />
+            <path d={`M 0 0 L 24 ${-mouth} A 26 26 0 1 0 24 ${mouth} Z`} fill="#38BDF8" stroke="#E0F2FE" strokeWidth="3" />
           </g>
         );
       })}
@@ -321,18 +236,9 @@ const StomachThermalSim: React.FC<SimulatorProps> = ({ localFrame, fps }) => {
         </clipPath>
       </defs>
 
-      <circle
-        cx="340"
-        cy="420"
-        r={215 + heatPulse * 85}
-        fill="none"
-        stroke="#F59E0B"
-        strokeWidth="5"
-        opacity={(1 - heatPulse) * 0.6}
-      />
+      <circle cx="340" cy="420" r={215 + heatPulse * 85} fill="none" stroke="#F59E0B" strokeWidth="5" opacity={(1 - heatPulse) * 0.6} />
       <circle cx="340" cy="420" r="265" fill="rgba(244, 63, 94, 0.11)" />
 
-      {/* Dinding luar lambung berbentuk J */}
       <path
         d="M 285 95 L 285 215 C 215 210, 150 280, 155 385 C 162 520, 275 615, 425 595 C 510 584, 560 520, 600 482 L 670 472 L 670 412 L 585 416 C 530 418, 495 452, 435 452 C 365 452, 340 400, 352 330 C 358 292, 360 255, 360 215 L 360 95 Z"
         fill="url(#simStomOuter)"
@@ -341,25 +247,17 @@ const StomachThermalSim: React.FC<SimulatorProps> = ({ localFrame, fps }) => {
         strokeLinejoin="round"
       />
 
-      {/* Rongga dalam lambung */}
       <path
         d="M 303 95 L 303 224 C 240 228, 178 290, 182 384 C 188 502, 288 588, 422 570 C 496 560, 542 502, 586 462 L 670 454 L 670 430 L 582 432 C 526 434, 492 472, 432 472 C 348 472, 318 408, 330 326 C 336 286, 342 252, 342 220 L 342 95 Z"
         fill="url(#simStomCavity)"
       />
 
-      {/* Lipatan dalam (Rugae) & cairan asam lambung */}
       <g clipPath="url(#simStomClip)" opacity="0.45">
         <path d="M 210 340 Q 250 385, 215 445" fill="none" stroke="#FDA4AF" strokeWidth="7" strokeLinecap="round" />
         <path d="M 238 415 Q 290 475, 280 535" fill="none" stroke="#FDA4AF" strokeWidth="7" strokeLinecap="round" />
         <path d="M 305 505 Q 375 555, 455 530" fill="none" stroke="#FDA4AF" strokeWidth="7" strokeLinecap="round" />
-        <path
-          d={`M 160 ${440 + waveY} Q 290 ${415 - waveY}, 420 ${445 + waveY} T 690 ${438 - waveY} L 690 620 L 160 620 Z`}
-          fill="rgba(250, 204, 21, 0.36)"
-        />
-        <path
-          d={`M 160 ${455 - waveY} Q 300 ${432 + waveY}, 440 ${458 - waveY} T 690 ${450 + waveY} L 690 620 L 160 620 Z`}
-          fill="rgba(249, 115, 22, 0.34)"
-        />
+        <path d={`M 160 ${440 + waveY} Q 290 ${415 - waveY}, 420 ${445 + waveY} T 690 ${438 - waveY} L 690 620 L 160 620 Z`} fill="rgba(250, 204, 21, 0.36)" />
+        <path d={`M 160 ${455 - waveY} Q 300 ${432 + waveY}, 440 ${458 - waveY} T 690 ${450 + waveY} L 690 620 L 160 620 Z`} fill="rgba(249, 115, 22, 0.34)" />
       </g>
 
       {drops.map((d, idx) => (
@@ -368,12 +266,8 @@ const StomachThermalSim: React.FC<SimulatorProps> = ({ localFrame, fps }) => {
 
       <g transform="translate(555 215)">
         <rect x="0" y="0" width="148" height="78" rx="20" fill="rgba(244, 63, 94, 0.24)" stroke="#FB7185" strokeWidth="3.5" />
-        <text x="74" y="36" fill="#FEF08A" fontSize="34" fontWeight="900" textAnchor="middle" fontFamily="Segoe UI, Inter, system-ui, sans-serif">
-          37°C
-        </text>
-        <text x="74" y="62" fill="#FFE4E6" fontSize="15" fontWeight="800" textAnchor="middle" fontFamily="Segoe UI, Inter, system-ui, sans-serif">
-          SUHU INTI
-        </text>
+        <text x="74" y="36" fill="#FEF08A" fontSize="34" fontWeight="900" textAnchor="middle" fontFamily="Segoe UI, Inter, system-ui, sans-serif">37°C</text>
+        <text x="74" y="62" fill="#FFE4E6" fontSize="15" fontWeight="800" textAnchor="middle" fontFamily="Segoe UI, Inter, system-ui, sans-serif">SUHU INTI</text>
       </g>
 
       <CalloutPill x={320} y={135} tx={160} ty={130} label="ESOFAGUS" color="#38BDF8" opacity={calloutOp} />
@@ -527,27 +421,12 @@ const KidneyFiltrationSim: React.FC<SimulatorProps> = ({ localFrame, fps }) => {
 
       <circle cx="370" cy="400" r="290" fill="rgba(244, 63, 94, 0.10)" />
 
-      {/* Arteri Renalis (merah masuk) & Vena Renalis (biru keluar) */}
       <path d="M 410 356 L 680 338" fill="none" stroke="#EF4444" strokeWidth="28" strokeLinecap="round" />
       <path d="M 410 416 L 680 434" fill="none" stroke="#3B82F6" strokeWidth="28" strokeLinecap="round" />
 
-      {/* Ureter keluar ke bawah */}
-      <path
-        d="M 415 415 C 485 415, 520 438, 525 490 L 525 695"
-        fill="none"
-        stroke="#F59E0B"
-        strokeWidth="30"
-        strokeLinecap="round"
-      />
-      <path
-        d="M 415 415 C 485 415, 520 438, 525 490 L 525 695"
-        fill="none"
-        stroke="#FEF08A"
-        strokeWidth="12"
-        strokeLinecap="round"
-      />
+      <path d="M 415 415 C 485 415, 520 438, 525 490 L 525 695" fill="none" stroke="#F59E0B" strokeWidth="30" strokeLinecap="round" />
+      <path d="M 415 415 C 485 415, 520 438, 525 490 L 525 695" fill="none" stroke="#FEF08A" strokeWidth="12" strokeLinecap="round" />
 
-      {/* Dinding luar Ginjal */}
       <path
         d="M 355 150 C 225 140, 145 255, 145 400 C 145 545, 225 660, 355 650 C 440 642, 490 572, 480 495 C 470 435, 438 424, 438 400 C 438 376, 470 365, 480 305 C 490 228, 440 158, 355 150 Z"
         fill="url(#simKidneyOuter)"
@@ -555,13 +434,11 @@ const KidneyFiltrationSim: React.FC<SimulatorProps> = ({ localFrame, fps }) => {
         strokeWidth="6"
       />
 
-      {/* Korteks dalam */}
       <path
         d="M 345 182 C 245 174, 180 274, 180 400 C 180 526, 245 626, 345 618 C 415 612, 452 552, 442 492 C 434 448, 408 430, 408 400 C 408 370, 434 352, 442 308 C 452 248, 415 188, 345 182 Z"
         fill="#7A2426"
       />
 
-      {/* Pelvis Renalis */}
       <path
         d="M 332 322 C 378 322, 420 356, 426 398 C 420 442, 378 476, 332 476 C 306 476, 296 442, 296 400 C 296 356, 306 322, 332 322 Z"
         fill="url(#simPelvisGrad)"
@@ -569,16 +446,8 @@ const KidneyFiltrationSim: React.FC<SimulatorProps> = ({ localFrame, fps }) => {
         strokeWidth="3"
       />
 
-      {/* 6 Piramida Medula */}
       {pyramids.map((pts, idx) => (
-        <polygon
-          key={idx}
-          points={pts}
-          fill="#C24148"
-          stroke="#FDA4AF"
-          strokeWidth="2.5"
-          opacity={0.78 + Math.sin(t * 4.5 + idx) * 0.22}
-        />
+        <polygon key={idx} points={pts} fill="#C24148" stroke="#FDA4AF" strokeWidth="2.5" opacity={0.78 + Math.sin(t * 4.5 + idx) * 0.22} />
       ))}
 
       {dirtyIn.map((p, i) => (
@@ -870,6 +739,363 @@ const WaterZeroSim: React.FC<SimulatorProps> = ({ localFrame, fps }) => {
   );
 };
 
+// 10. JANTUNG ANATOMIS & ARTERI KORONER (OKSIGEN OTOT JANTUNG TERHENTI)
+const HeartCoronaryFlowSim: React.FC<SimulatorProps> = ({
+  localFrame,
+  fps,
+  durationFrames,
+}) => {
+  const t = localFrame / Math.max(1, fps);
+  const progress = Math.min(1, localFrame / Math.max(1, durationFrames * 0.78));
+  const calloutOp = interpolate(localFrame, [8, 20], [0, 1], { extrapolateRight: "clamp" });
+
+  const beatPhase = t % 0.95;
+  const beatScale =
+    1.0 +
+    (beatPhase < 0.14
+      ? Math.sin((beatPhase / 0.14) * Math.PI) * 0.045
+      : beatPhase > 0.22 && beatPhase < 0.34
+      ? Math.sin(((beatPhase - 0.22) / 0.12) * Math.PI) * 0.025
+      : 0);
+
+  const alarmRing = (t * 1.1) % 1;
+  const o2Dots = [0, 1, 2, 3].map((i) => {
+    const p = (t * 0.75 + i * 0.25) % 1;
+    const x = 392 + p * 38;
+    const y = 290 + p * 140;
+    return { x, y, op: p > 0.92 ? 0.35 : 0.95 };
+  });
+
+  return (
+    <svg viewBox="0 0 800 800" style={{ width: "100%", height: "100%" }}>
+      <defs>
+        <linearGradient id="simHeartMuscle" x1="20%" y1="10%" x2="85%" y2="95%">
+          <stop offset="0%" stopColor="#EF4444" />
+          <stop offset="55%" stopColor="#B91C1C" />
+          <stop offset="100%" stopColor="#7F1D1D" />
+        </linearGradient>
+        <linearGradient id="simAortaGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="#F87171" />
+          <stop offset="100%" stopColor="#991B1B" />
+        </linearGradient>
+        <linearGradient id="simVenaGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" stopColor="#60A5FA" />
+          <stop offset="100%" stopColor="#1D4ED8" />
+        </linearGradient>
+        <radialGradient id="simIschemiaGrad" cx="50%" cy="55%" r="60%">
+          <stop offset="0%" stopColor="#6366F1" />
+          <stop offset="65%" stopColor="#4338CA" />
+          <stop offset="100%" stopColor="#312E81" />
+        </radialGradient>
+      </defs>
+
+      <circle cx="400" cy="410" r="300" fill="rgba(244, 63, 94, 0.12)" />
+
+      {/* Gelombang EKG latar */}
+      <path
+        d="M 65 420 L 175 420 L 205 385 L 230 455 L 265 315 L 300 485 L 330 420 L 735 420"
+        fill="none"
+        stroke="rgba(248, 113, 113, 0.25)"
+        strokeWidth="4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+
+      <g transform={`translate(400 420) scale(${beatScale}) translate(-400 -420)`}>
+        {/* Vena Kava Superior */}
+        <path d="M 278 145 L 328 145 L 328 295 L 278 295 Z" fill="url(#simVenaGrad)" stroke="#BFDBFE" strokeWidth="4" />
+
+        {/* Lengkung Aorta + 3 cabang arteri atas */}
+        <path d="M 382 148 L 382 104 M 418 136 L 418 96 M 454 148 L 454 108" stroke="#DC2626" strokeWidth="22" strokeLinecap="round" />
+        <path d="M 382 148 L 382 104 M 418 136 L 418 96 M 454 148 L 454 108" stroke="#FCA5A5" strokeWidth="5" strokeLinecap="round" opacity="0.6" />
+        <path
+          d="M 365 268 L 365 186 C 365 122, 476 122, 476 190 L 476 272 L 430 272 L 430 194 C 430 166, 410 166, 410 194 L 410 268 Z"
+          fill="url(#simAortaGrad)"
+          stroke="#FECACA"
+          strokeWidth="4.5"
+        />
+
+        {/* Arteri Pulmonalis */}
+        <path
+          d="M 402 280 C 425 224, 488 210, 548 220 L 548 262 C 502 254, 464 268, 446 304 Z"
+          fill="url(#simVenaGrad)"
+          stroke="#BFDBFE"
+          strokeWidth="4"
+        />
+
+        {/* Otot Jantung Utama */}
+        <path
+          d="M 315 268 C 245 272, 208 345, 222 435 C 238 538, 325 615, 442 642 C 488 652, 528 625, 548 575 C 582 490, 578 368, 525 300 C 492 258, 438 252, 392 268 C 365 256, 338 265, 315 268 Z"
+          fill="url(#simHeartMuscle)"
+          stroke="#FECACA"
+          strokeWidth="6"
+        />
+
+        {/* Zona Otot Jantung Kekurangan Oksigen */}
+        <path
+          d="M 332 500 C 382 488, 465 498, 526 538 C 505 605, 468 638, 435 636 C 365 620, 322 565, 332 500 Z"
+          fill="url(#simIschemiaGrad)"
+          opacity={0.28 + progress * 0.56}
+        />
+
+        {/* Cabang Arteri Koroner */}
+        <path d="M 392 285 C 398 352, 420 408, 436 445" fill="none" stroke="#FDE047" strokeWidth="12" strokeLinecap="round" />
+        <path d="M 436 445 C 456 492, 476 545, 470 605" fill="none" stroke="#64748B" strokeWidth="10" strokeLinecap="round" strokeDasharray="10 8" />
+        <path d="M 412 365 C 458 382, 496 415, 522 462" fill="none" stroke="#F87171" strokeWidth="8" strokeLinecap="round" />
+        <path d="M 392 292 C 342 320, 302 368, 285 438 C 278 475, 295 512, 332 548" fill="none" stroke="#F87171" strokeWidth="8" strokeLinecap="round" />
+
+        {/* Partikel Oksigen terhenti di sumbatan */}
+        {o2Dots.map((d, idx) => (
+          <circle key={idx} cx={d.x} cy={d.y} r={7} fill="#38BDF8" stroke="#FFFFFF" strokeWidth="2" opacity={d.op} />
+        ))}
+
+        {/* Titik Sumbatan Koroner */}
+        <circle cx="436" cy="445" r={18 + alarmRing * 34} fill="none" stroke="#FACC15" strokeWidth="4" opacity={1 - alarmRing} />
+        <circle cx="436" cy="445" r="18" fill="#FACC15" stroke="#7F1D1D" strokeWidth="5" />
+        <line x1="428" y1="437" x2="444" y2="453" stroke="#7F1D1D" strokeWidth="4" strokeLinecap="round" />
+        <line x1="444" y1="437" x2="428" y2="453" stroke="#7F1D1D" strokeWidth="4" strokeLinecap="round" />
+      </g>
+
+      <CalloutPill x={445} y={145} tx={645} ty={155} label="AORTA" color="#FCA5A5" opacity={calloutOp} />
+      <CalloutPill x={408} y={345} tx={145} ty={295} label="ARTERI KORONER" color="#FDE047" opacity={calloutOp} />
+      <CalloutPill x={448} y={445} tx={660} ty={430} label="SUMBATAN" color="#FACC15" opacity={calloutOp} />
+      <CalloutPill x={430} y={590} tx={620} ty={655} label="KURANG OKSIGEN" color="#818CF8" opacity={calloutOp} />
+    </svg>
+  );
+};
+
+// 11. PLAK KOLESTEROL PECAH & GUMPALAN DARAH PENYUMBAT ARTERI KORONER
+const PlaqueRuptureClotSim: React.FC<SimulatorProps> = ({ localFrame, fps }) => {
+  const t = localFrame / Math.max(1, fps);
+  const calloutOp = interpolate(localFrame, [8, 20], [0, 1], { extrapolateRight: "clamp" });
+
+  const crackProg = spring({
+    frame: Math.max(0, localFrame - Math.round(fps * 0.35)),
+    fps,
+    config: { damping: 14, stiffness: 130 },
+  });
+  const clotGrow = spring({
+    frame: Math.max(0, localFrame - Math.round(fps * 0.95)),
+    fps,
+    config: { damping: 13, stiffness: 90 },
+  });
+
+  const rbcsLeft = [
+    { baseX: 115, y: 342 },
+    { baseX: 190, y: 422 },
+    { baseX: 255, y: 356 },
+    { baseX: 298, y: 406 },
+  ];
+
+  const rightAlpha = interpolate(clotGrow, [0.3, 1], [0.95, 0.22], { extrapolateLeft: "clamp" });
+
+  return (
+    <svg viewBox="0 0 800 800" style={{ width: "100%", height: "100%" }}>
+      <defs>
+        <linearGradient id="simArteryWall" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stopColor="#FDA4AF" />
+          <stop offset="50%" stopColor="#BE123C" />
+          <stop offset="100%" stopColor="#881337" />
+        </linearGradient>
+        <linearGradient id="simArteryLumen" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" stopColor="#7F1D2B" />
+          <stop offset="55%" stopColor="#581220" />
+          <stop offset="100%" stopColor="#1E1B2E" />
+        </linearGradient>
+        <linearGradient id="simPlaqueGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stopColor="#FEF08A" />
+          <stop offset="55%" stopColor="#EAB308" />
+          <stop offset="100%" stopColor="#A16207" />
+        </linearGradient>
+        <radialGradient id="simClotGrad" cx="45%" cy="40%" r="65%">
+          <stop offset="0%" stopColor="#EF4444" />
+          <stop offset="55%" stopColor="#991B1B" />
+          <stop offset="100%" stopColor="#450A0A" />
+        </radialGradient>
+        <clipPath id="simArteryClip">
+          <rect x="48" y="276" width="704" height="248" rx="18" />
+        </clipPath>
+      </defs>
+
+      <ellipse cx="400" cy="400" rx="355" ry="205" fill="rgba(245, 158, 11, 0.12)" />
+
+      <rect x="48" y="228" width="704" height="52" rx="18" fill="url(#simArteryWall)" stroke="#FECDD3" strokeWidth="3" />
+      <rect x="48" y="276" width="704" height="248" fill="url(#simArteryLumen)" />
+      <rect x="48" y="520" width="704" height="52" rx="18" fill="url(#simArteryWall)" stroke="#FECDD3" strokeWidth="3" />
+
+      <g clipPath="url(#simArteryClip)">
+        {/* Plak Kolesterol Kuning */}
+        <path
+          d="M 215 524 C 258 424, 365 398, 452 426 C 502 444, 545 486, 568 524 Z"
+          fill="url(#simPlaqueGrad)"
+          stroke="#FEF9C3"
+          strokeWidth="4"
+        />
+        <circle cx="325" cy="472" r="14" fill="#FDE047" opacity="0.7" />
+        <circle cx="385" cy="488" r="18" fill="#FEF08A" opacity="0.65" />
+        <circle cx="455" cy="480" r="13" fill="#FDE047" opacity="0.7" />
+
+        {/* Retakan Plak Pecah */}
+        <path
+          d="M 382 414 L 398 442 L 386 468 L 408 498"
+          fill="none"
+          stroke="#7F1D1D"
+          strokeWidth={2 + crackProg * 7}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          opacity={crackProg}
+        />
+
+        {/* Gumpalan Darah (Trombus) + Jaring Fibrin */}
+        <g transform={`translate(430 420) scale(${clotGrow}) translate(-430 -420)`} opacity={clotGrow}>
+          <path
+            d="M 332 422 C 338 335, 396 276, 466 278 C 524 280, 560 342, 540 436 C 512 465, 410 462, 332 422 Z"
+            fill="url(#simClotGrad)"
+            stroke="#FCA5A5"
+            strokeWidth="4"
+          />
+          <path
+            d="M 358 378 L 512 325 M 372 318 L 515 405 M 425 292 L 458 438 M 365 415 L 498 298"
+            stroke="rgba(254, 226, 226, 0.72)"
+            strokeWidth="4"
+            strokeLinecap="round"
+          />
+          <circle cx="395" cy="348" r="10" fill="#FDE68A" />
+          <circle cx="465" cy="332" r="9" fill="#FDE68A" />
+          <circle cx="485" cy="395" r="11" fill="#FDE68A" />
+          <circle cx="415" cy="408" r="9" fill="#FDE68A" />
+        </g>
+
+        {/* Sel darah merah menumpuk di sisi kiri sumbatan */}
+        {rbcsLeft.map((r, i) => {
+          const jitterX = Math.sin(t * 5.2 + i * 1.4) * (12 * (1 - clotGrow * 0.65));
+          const jitterY = Math.cos(t * 3.8 + i) * 7;
+          return (
+            <g key={i} transform={`translate(${r.baseX + jitterX} ${r.y + jitterY}) rotate(${Math.sin(t * 3 + i) * 14})`}>
+              <ellipse cx="0" cy="0" rx="38" ry="22" fill="#EF4444" stroke="#FCA5A5" strokeWidth="2.5" />
+              <ellipse cx="0" cy="0" rx="18" ry="9" fill="#991B1B" opacity="0.7" />
+            </g>
+          );
+        })}
+
+        <g opacity={rightAlpha}>
+          <ellipse cx={645 + Math.sin(t * 1.2) * 8} cy="395" rx="34" ry="20" fill="#991B1B" stroke="#7F1D1D" strokeWidth="2" />
+        </g>
+
+        {/* Tanda aliran terputus di sisi kanan */}
+        <g transform="translate(645 395)" opacity={clotGrow}>
+          <circle cx="0" cy="0" r="34" fill="rgba(15, 23, 42, 0.86)" stroke="#F43F5E" strokeWidth="4" />
+          <line x1="-14" y1="-14" x2="14" y2="14" stroke="#F43F5E" strokeWidth="6" strokeLinecap="round" />
+          <line x1="14" y1="-14" x2="-14" y2="14" stroke="#F43F5E" strokeWidth="6" strokeLinecap="round" />
+        </g>
+      </g>
+
+      <CalloutPill x={345} y={482} tx={185} ty={635} label="PLAK KOLESTEROL" color="#FACC15" opacity={calloutOp} />
+      <CalloutPill x={392} y={435} tx={185} ty={155} label="PLAK PECAH" color="#FB923C" opacity={calloutOp} />
+      <CalloutPill x={462} y={325} tx={595} ty={155} label="GUMPALAN DARAH" color="#F43F5E" opacity={calloutOp} />
+      <CalloutPill x={645} y={428} tx={610} ty={635} label="ALIRAN TERHENTI" color="#FDA4AF" opacity={calloutOp} />
+    </svg>
+  );
+};
+
+// 12. DIAGRAM SARAF JANTUNG BAWAH KE ULU HATI (NYERI MIRIP MASUK ANGIN / MAAG)
+const HeartNerveReferredPainSim: React.FC<SimulatorProps> = ({
+  localFrame,
+  fps,
+}) => {
+  const t = localFrame / Math.max(1, fps);
+  const calloutOp = interpolate(localFrame, [8, 20], [0, 1], { extrapolateRight: "clamp" });
+  const pulse = (t * 1.15) % 1;
+
+  const impulseUp = [0, 1, 2].map((i) => {
+    const p = (t * 0.85 + i * 0.33) % 1;
+    if (p < 0.45) {
+      const k = p / 0.45;
+      return { x: 432 - k * 142, y: 398 - k * 33 };
+    }
+    const k = (p - 0.45) / 0.55;
+    return { x: 290, y: 365 - k * 235 };
+  });
+
+  const impulseUluHati = [0, 1].map((i) => {
+    const p = (t * 0.85 + i * 0.5) % 1;
+    return { x: 290 + p * 140, y: 365 + p * 165 };
+  });
+
+  return (
+    <svg viewBox="0 0 800 800" style={{ width: "100%", height: "100%" }}>
+      <defs>
+        <linearGradient id="simTorsoFill" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stopColor="rgba(30, 41, 59, 0.78)" />
+          <stop offset="100%" stopColor="rgba(15, 23, 42, 0.90)" />
+        </linearGradient>
+        <radialGradient id="simPainGlow" cx="50%" cy="50%" r="50%">
+          <stop offset="0%" stopColor="rgba(244, 63, 94, 0.75)" />
+          <stop offset="100%" stopColor="rgba(244, 63, 94, 0.0)" />
+        </radialGradient>
+      </defs>
+
+      {/* Siluet tubuh atas */}
+      <path
+        d="M 328 105 L 328 168 C 235 186, 175 236, 166 325 L 158 688 L 642 688 L 634 325 C 625 236, 565 186, 472 168 L 472 105 Z"
+        fill="url(#simTorsoFill)"
+        stroke="#475569"
+        strokeWidth="5"
+        strokeLinejoin="round"
+      />
+
+      {/* Jalur Saraf Utama menuju Otak */}
+      <line x1="290" y1="125" x2="290" y2="560" stroke="#38BDF8" strokeWidth="10" strokeLinecap="round" opacity="0.55" />
+      <line x1="290" y1="125" x2="290" y2="560" stroke="#BAE6FD" strokeWidth="3.5" strokeDasharray="10 10" />
+
+      {/* Garis Diafragma */}
+      <path d="M 192 438 Q 400 398, 608 438" fill="none" stroke="#64748B" strokeWidth="5" strokeDasharray="12 8" />
+
+      {/* Jantung di rongga dada */}
+      <path
+        d="M 392 248 C 350 252, 336 296, 350 344 C 362 388, 412 414, 466 418 C 504 416, 526 378, 520 330 C 514 278, 468 240, 428 256 C 412 246, 402 248, 392 248 Z"
+        fill="#B91C1C"
+        stroke="#FCA5A5"
+        strokeWidth="4.5"
+      />
+      {/* Dinding Bawah Jantung menyala sumber sumbatan */}
+      <ellipse cx="436" cy="396" rx="48" ry="20" fill="#FACC15" opacity={0.55 + Math.sin(t * 7) * 0.35} />
+
+      {/* Lambung & Area Ulu Hati tepat di bawah diafragma */}
+      <path
+        d="M 412 432 L 412 478 C 378 482, 355 516, 362 562 C 370 618, 434 646, 495 628 C 538 615, 558 575, 578 564 L 578 532 C 542 536, 515 562, 480 560 C 446 558, 438 525, 444 486 L 444 432 Z"
+        fill="#9F3B4A"
+        stroke="#FDA4AF"
+        strokeWidth="4"
+      />
+
+      {/* Gelombang Nyeri di Area Ulu Hati */}
+      <circle cx="432" cy="532" r={28 + pulse * 62} fill="none" stroke="#F43F5E" strokeWidth="5" opacity={1 - pulse} />
+      <circle cx="432" cy="532" r="56" fill="url(#simPainGlow)" opacity={0.6 + Math.sin(t * 6) * 0.3} />
+
+      {/* Cabang Saraf Jantung Bawah & Lambung bertemu di persimpangan yang sama */}
+      <path d="M 432 398 Q 355 385, 290 365" fill="none" stroke="#FACC15" strokeWidth="7" strokeLinecap="round" />
+      <path d="M 432 532 Q 352 465, 290 365" fill="none" stroke="#FB7185" strokeWidth="7" strokeLinecap="round" strokeDasharray="10 8" />
+
+      <circle cx="290" cy="365" r={16 + Math.sin(t * 6) * 3} fill="#FACC15" stroke="#FFFFFF" strokeWidth="4" />
+
+      {impulseUp.map((pt, i) => (
+        <circle key={`u${i}`} cx={pt.x} cy={pt.y} r="9" fill="#FEF08A" stroke="#F59E0B" strokeWidth="3" />
+      ))}
+      {impulseUluHati.map((pt, i) => (
+        <circle key={`r${i}`} cx={pt.x} cy={pt.y} r="9" fill="#F43F5E" stroke="#FFE4E6" strokeWidth="3" />
+      ))}
+
+      <polygon points="290,104 274,132 306,132" fill="#FACC15" />
+
+      <CalloutPill x={290} y={135} tx={145} ty={135} label="SINYAL KE OTAK" color="#38BDF8" opacity={calloutOp} />
+      <CalloutPill x={465} y={365} tx={645} ty={295} label="JANTUNG BAWAH" color="#FACC15" opacity={calloutOp} />
+      <CalloutPill x={290} y={365} tx={128} ty={375} label="SARAF SAMA" color="#FDE047" opacity={calloutOp} />
+      <CalloutPill x={432} y={532} tx={645} ty={565} label="NYERI ULU HATI" color="#F43F5E" opacity={calloutOp} />
+    </svg>
+  );
+};
+
 export const SUPPORTED_SIMULATORS = [
   "gallbladder_bile",
   "stomach_thermal",
@@ -880,6 +1106,9 @@ export const SUPPORTED_SIMULATORS = [
   "thermometer_compare",
   "sugar_stack",
   "water_zero_kcal",
+  "heart_coronary_flow",
+  "plaque_rupture_clot",
+  "heart_nerve_referred_pain",
 ] as const;
 
 export const ScienceSimulator: React.FC<SimulatorProps> = (props) => {
@@ -902,6 +1131,12 @@ export const ScienceSimulator: React.FC<SimulatorProps> = (props) => {
       return <SugarStackSim {...props} />;
     case "water_zero_kcal":
       return <WaterZeroSim {...props} />;
+    case "heart_coronary_flow":
+      return <HeartCoronaryFlowSim {...props} />;
+    case "plaque_rupture_clot":
+      return <PlaqueRuptureClotSim {...props} />;
+    case "heart_nerve_referred_pain":
+      return <HeartNerveReferredPainSim {...props} />;
     default:
       return null;
   }
