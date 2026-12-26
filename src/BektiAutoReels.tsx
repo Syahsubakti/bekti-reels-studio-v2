@@ -236,7 +236,7 @@ export const BektiAutoReels: React.FC = () => {
         );
       })}
 
-      {/* 1. BILAH SKALA PROGRES KONTEKSTUAL ATAS (ALA VIDEO REFERENSI) */}
+      {/* 1. BILAH SKALA PROGRES KONTEKSTUAL ATAS */}
       <div
         style={{
           position: "absolute",
@@ -430,7 +430,7 @@ export const BektiAutoReels: React.FC = () => {
         </div>
       )}
 
-      {/* 3. KARAKTER @bekti_2d MODE SMART PiP */}
+      {/* 3. KARAKTER @bekti_2d PNG TRANSPARAN MURNI (TANPA KOTAK) */}
       {activeScene && activeScene.character_mode === "hero" && (
         <div
           style={{
@@ -442,6 +442,7 @@ export const BektiAutoReels: React.FC = () => {
             justifyContent: "center",
             transform: `translateY(${interpolate(pipSpring, [0, 1], [60, 0])}px)`,
             opacity: pipSpring,
+            pointerEvents: "none",
           }}
         >
           <Img
@@ -449,7 +450,7 @@ export const BektiAutoReels: React.FC = () => {
             style={{
               height: 620,
               objectFit: "contain",
-              filter: "drop-shadow(0 20px 36px rgba(0,0,0,0.8))",
+              filter: "drop-shadow(0 20px 36px rgba(0,0,0,0.85))",
             }}
           />
         </div>
@@ -459,29 +460,19 @@ export const BektiAutoReels: React.FC = () => {
         <div
           style={{
             position: "absolute",
-            bottom: 318,
-            left: 44,
-            width: 228,
-            height: 228,
-            borderRadius: 34,
-            overflow: "hidden",
-            background:
-              "radial-gradient(circle at 50% 35%, rgba(16,185,129,0.28) 0%, rgba(4,10,18,0.88) 100%)",
-            border: `3px solid ${accent.main}`,
-            boxShadow: `0 16px 38px rgba(0,0,0,0.68), 0 0 24px ${accent.glow}`,
-            transform: `translateX(${interpolate(pipSpring, [0, 1], [-120, 0])}px) scale(${interpolate(pipSpring, [0, 1], [0.85, 1])})`,
+            bottom: 300,
+            left: 28,
+            transform: `translateX(${interpolate(pipSpring, [0, 1], [-100, 0])}px) scale(${interpolate(pipSpring, [0, 1], [0.9, 1])})`,
             opacity: pipSpring,
-            display: "flex",
-            justifyContent: "center",
-            alignItems: "flex-end",
+            pointerEvents: "none",
           }}
         >
           <Img
             src={staticFile(`poses/${activeScene.pose}.png`)}
             style={{
-              height: 238,
+              height: 330,
               objectFit: "contain",
-              transform: "translateY(14px)",
+              filter: "drop-shadow(0 14px 26px rgba(0,0,0,0.88))",
             }}
           />
         </div>
@@ -518,7 +509,7 @@ export const BektiAutoReels: React.FC = () => {
                 display: "flex",
                 flexWrap: "wrap",
                 justifyContent: "center",
-                gap: "4px 12px",
+                gap: "8px 20px",
               }}
             >
               {activeCaption.words.map((w, idx) => {
@@ -533,7 +524,7 @@ export const BektiAutoReels: React.FC = () => {
                         : isSpoken
                         ? "#FFFFFF"
                         : "#CBD5E1",
-                      transform: isSpeaking ? "scale(1.08)" : "scale(1.0)",
+                      transform: isSpeaking ? "scale(1.04)" : "scale(1.0)",
                       textShadow: isSpeaking
                         ? "0 0 18px rgba(250,204,21,0.75)"
                         : "0 2px 6px rgba(0,0,0,0.9)",
