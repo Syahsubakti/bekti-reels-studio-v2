@@ -17,24 +17,34 @@ VIDEO_FPS = int(os.environ.get("VIDEO_FPS", "30") or "30")
 
 
 # ---------------------------------------------------------------------------
-# 1. TRANSKRIPSI PRESISI PER KATA DENGAN WHISPER AI
+# 1. TRANSKRIPSI PRESISI PER KATA DENGAN WHISPER AI + KOREKSI EJAAN
 # ---------------------------------------------------------------------------
+def clean_indonesian_token(token: str) -> str:
+    t = token.strip()
+    if t.lower() in ("-s", "-es"):
+        return "es"
+    if t.lower().startswith("-s") and len(t) <= 3 and t[-1] in ".,!?":
+        return "es" + t[2:]
+    return t
+
+
 def transcribe_audio(audio_path: str) -> Tuple[float, List[Dict[str, Any]], List[Dict[str, Any]]]:
     print(f"[1/4] Memindai audio dengan Whisper AI (model: {WHISPER_MODEL_NAME})...")
     model = WhisperModel(WHISPER_MODEL_NAME, device="cpu", compute_type="int8")
     segments_gen, info = model.transcribe(
         audio_path,
         language="id",
+        initial_prompt="Mitos versus fakta edukasi sains bahasa Indonesia. Air es, lemak, suhu tubuh, kalori, gula, enzim, kesehatan.",
         word_timestamps=True,
         vad_filter=True,
-        vad_parameters={"min_silence_duration_ms": 350},
+        vad_parameters={"min_silence_duration_ms": 300},
     )
 
     segments: List[Dict[str, Any]] = []
     words: List[Dict[str, Any]] = []
 
     for seg in segments_gen:
-        seg_text = seg.text.strip()
+        seg_text = re.sub(r"(?i)(?<!\w)-s\b", "es", seg.text.strip())
         if not seg_text:
             continue
         segments.append(
@@ -46,7 +56,7 @@ def transcribe_audio(audio_path: str) -> Tuple[float, List[Dict[str, Any]], List
         )
         if seg.words:
             for w in seg.words:
-                token = w.word.strip()
+                token = clean_indonesian_token(w.word)
                 if token:
                     words.append(
                         {
@@ -66,9 +76,9 @@ def transcribe_audio(audio_path: str) -> Tuple[float, List[Dict[str, Any]], List
 
 
 # ---------------------------------------------------------------------------
-# 2. PENGELOMPOKAN SUBTITLE KARAOKE PENDEK (4-5 KATA PER KAPSUL)
+# 2. PENGELOMPOKAN SUBTITLE KARAOKE CEPAT (3-4 KATA PER KAPSUL)
 # ---------------------------------------------------------------------------
-def build_caption_chunks(words: List[Dict[str, Any]], max_words: int = 5) -> List[Dict[str, Any]]:
+def build_caption_chunks(words: List[Dict[str, Any]], max_words: int = 4) -> List[Dict[str, Any]]:
     if not words:
         return []
     chunks: List[Dict[str, Any]] = []
@@ -79,7 +89,7 @@ def build_caption_chunks(words: List[Dict[str, Any]], max_words: int = 5) -> Lis
         token = w["word"]
         ends_sentence = bool(re.search(r"[.!?,;:]$", token))
         next_gap = (words[idx + 1]["start"] - w["end"]) if idx + 1 < len(words) else 0.0
-        long_pause = next_gap > 0.45
+        long_pause = next_gap > 0.40
 
         if len(current) >= max_words or (ends_sentence and len(current) >= 2) or long_pause:
             chunks.append(
@@ -151,7 +161,7 @@ def discover_text_models(client: Any) -> List[str]:
 
 
 # ---------------------------------------------------------------------------
-# 4. SUTRADARA AI (STORYBOARD + TATA LETAK INFOGRAFIS + ARAHAN VEKTOR 2D)
+# 4. SUTRADARA AI RAPID-CUT (GANTI ADEGAN TIAP 3-4,5 DETIK + MICRO-BEATS)
 # ---------------------------------------------------------------------------
 def direct_with_gemini(
     client: Any, models_to_try: List[str], duration: float, segments: List[Dict[str, Any]]
@@ -159,30 +169,32 @@ def direct_with_gemini(
     transcript_lines = "\n".join(
         [f"[{s['start']:.2f}s - {s['end']:.2f}s] {s['text']}" for s in segments]
     )
+    target_min = max(8, min(22, int(duration / 4.8)))
+    target_max = max(target_min + 3, min(28, int(duration / 3.2)))
 
-    prompt = f"""Bertindaklah sebagai sutradara motion graphics edukasi sains 2D modern (gaya Kurzgesagt / animasi vektor 2D datar yang bersih, cerah, dan ekspresif untuk Facebook Reels 9:16).
-Baca transkrip narasi berdurasi {duration:.2f} detik di bawah ini, lalu rancang storyboard JSON yang SINKRON 100% dengan waktu ucapannya.
+    prompt = f"""Bertindaklah sebagai sutradara motion graphics edukasi sains 2D berkecepatan tinggi (gaya Reels/Shorts retensi tinggi: potongan cepat ala Kurzgesagt + transisi kinetik setiap 3–4,5 detik).
+Baca transkrip narasi berdurasi {duration:.2f} detik di bawah ini, lalu rancang storyboard JSON yang SANGAT DINAMIS dan SINKRON 100% dengan setiap kalimat.
 
 TRANSKRIP BERWAKTU:
 {transcript_lines}
 
-ATURAN KETAT STORYBOARD:
-1. Pecah video menjadi 7 sampai 10 adegan (`scenes`) dengan ritme cepat (masing-masing idealnya 6–11 detik, jangan ada adegan lebih dari 13 detik) yang menyambung rapat dari `start: 0.0` sampai `end: {duration:.2f}`.
-2. `progress_steps`: tepat 5 label tahapan sangat singkat (1-2 kata HURUF BESAR, maks 10 karakter), misal: ["MITOS", "ANALOGI", "SUHU 37°C", "GULA", "SOLUSI"].
-3. Pilih variasi `layout` untuk setiap adegan agar video terasa hidup dan tidak monoton:
-   - `"vector_stage"`: Panggung animasi ilustrasi vektor 2D besar di tengah layar + optional kartu metric.
-   - `"compare_split"`: Kartu perbandingan 2 sisi (VS), wajib mengisi `compare_left` (misal `"MITOS: 0°C BEKU"`) dan `compare_right` (misal `"FAKTA: 37°C CAIR"`).
-   - `"gauge_meter"`: Meteran sains/suhu/kalori yang terisi otomatis, wajib mengisi `meter_label`, `meter_value` (misal `"37°C"`), dan `meter_percent` (angka 0 sampai 100).
-   - `"checklist_steps"`: Daftar 2-3 poin fakta singkat yang muncul berurutan, wajib mengisi `points` (array 2-3 string singkat maks 30 karakter).
-4. `vector_brief`: deskripsi detail dalam bahasa Inggris tentang OBJEK 2D VEKTOR yang harus digambar untuk adegan ini (jelaskan objek utama, warna kontras cerah, detail lucu/ilmiah, dan elemen gerak kecil seperti gelembung, uap, partikel, panah, atau percikan).
-5. `motion_style`: pilih gerakan utama ilustrasi vektor: `"float"`, `"pulse"`, `"sway"`, `"bounce"`, `"orbit"`.
-6. `character_mode` untuk karakter host 2D PNG transparan:
-   - Adegan 1 (pembuka) dan adegan terakhir (penutup): gunakan `"pip"`.
-   - Adegan tengah: sebagian besar `"hidden"` agar animasi vektor & infografis menjadi pusat perhatian, dan munculkan `"pip"` di 2-3 momen reaksi kuat.
-7. `pose` (1-9): 1=Menyapa, 2=Terkejut, 3=Bingung, 4=Berpikir, 5=Acung Jempol, 6=Rahasia, 7=Tertawa, 8=Menegaskan, 9=Salam Penutup.
-8. `sfx`: `"boom"`, `"whoosh"`, `"tick"`, `"ding"`, `"warning"`, `"pop"`.
-9. `accent`: `"amber"`, `"cyan"`, `"emerald"`, `"crimson"`, `"gold"`.
-10. `headline`: 2-5 kata HURUF BESAR yang padat dan menggigit (bukan potongan kalimat mentah).
+ATURAN KETAT RITME CEPAT (RAPID-CUT):
+1. Pecah video menjadi **{target_min} sampai {target_max} adegan (`scenes`)**! Setiap adegan WAJIB singkat: idealnya **3.0 hingga 4.8 detik** (JANGAN ADA adegan lebih dari 5.5 detik agar visual terus berubah cepat mengikuti suara!). Sambungkan rapat dari `start: 0.0` sampai `end: {duration:.2f}`.
+2. `progress_steps`: tepat 5 label tahapan singkat (1-2 kata HURUF BESAR, maks 10 karakter).
+3. Variasikan `layout` di setiap pergantian adegan (JANGAN pakai layout yang sama 3 kali berturut-turut):
+   - `"vector_stage"`: Ilustrasi vektor 2D besar di tengah + optional kartu `metric_value`.
+   - `"compare_split"`: Kartu perbandingan 2 sisi (VS), wajib isi `compare_left` & `compare_right`.
+   - `"gauge_meter"`: Meteran bergerak otomatis, wajib isi `meter_label`, `meter_value`, & `meter_percent` (0-100).
+   - `"checklist_steps"`: 2-3 poin fakta singkat yang muncul berurutan, wajib isi `points` (array 2-3 teks singkat).
+4. `micro_tags`: WAJIB isi tepat **2 kata/frasa pendek yang menggigit** (maks 18 karakter tiap item, misal `["0°C DINGIN!", "TIDAK BEKU!"]`) yang akan meledak muncul bergantian di detik ke-0.55 dan ke-1.75 di dalam adegan agar setiap ~1.2 detik selalu ada animasi baru!
+5. `transition`: pilih variasi masuk adegan secara bergantian: `"zoom_pop"`, `"slide_left"`, `"slide_right"`, `"slide_up"`, `"flip_in"`.
+6. `motion_style`: pilih gerakan aktif objek vektor: `"bounce"`, `"pulse"`, `"sway"`, `"orbit"`, `"float"`.
+7. `vector_brief`: deskripsi spesifik bahasa Inggris tentang OBJEK 2D VEKTOR UNIK yang BERBEDA di setiap adegan (contoh: adegan 1 gelas es, adegan 2 perut/siluet tubuh, adegan 3 mangkuk bakso panas, adegan 4 lemak putih membeku, adegan 5 termometer menyala 37°C, adegan 6 enzim kuning memotong molekul lemak, adegan 7 gunung kubus gula, dst).
+8. `character_mode`: `"pip"` pada adegan 1, adegan terakhir, dan sekitar 4-5 momen reaksi penting di tengah; sisanya `"hidden"`.
+9. `pose` (1-9): 1=Menyapa, 2=Terkejut, 3=Bingung, 4=Berpikir, 5=Acung Jempol, 6=Rahasia, 7=Tertawa, 8=Menegaskan, 9=Salam Penutup.
+10. `sfx`: `"boom"`, `"whoosh"`, `"tick"`, `"ding"`, `"warning"`, `"pop"`.
+11. `accent`: berganti-ganti warna kontras tiap adegan (`"cyan"`, `"amber"`, `"emerald"`, `"crimson"`, `"gold"`).
+12. `headline`: 2-4 kata HURUF BESAR yang tajam dan langsung menohok.
 
 KELUARKAN HANYA JSON VALID dengan struktur persis berikut:
 {{
@@ -192,11 +204,13 @@ KELUARKAN HANYA JSON VALID dengan struktur persis berikut:
     {{
       "id": 1,
       "start": 0.0,
-      "end": 8.0,
+      "end": 3.8,
       "step_index": 0,
       "layout": "vector_stage",
+      "transition": "zoom_pop",
       "badge": "MITOS POPULER",
       "headline": "AIR ES BEKUKAN LEMAK?",
+      "micro_tags": ["SERING DILARANG!", "BENARKAH?"],
       "metric_value": "",
       "metric_label": "",
       "compare_left": "",
@@ -206,11 +220,11 @@ KELUARKAN HANYA JSON VALID dengan struktur persis berikut:
       "meter_percent": 0,
       "points": [],
       "accent": "cyan",
-      "motion_style": "float",
-      "vector_brief": "A cute sleek flat-2D glass of crystal blue iced water with floating square ice cubes, shiny condensation droplets, cold snowflakes and sparkling mist rising around it",
+      "motion_style": "bounce",
+      "vector_brief": "A vibrant flat-2D glass of crystal blue iced water with floating ice cubes, cold mist swirls and bright sparkles",
       "sfx": "boom",
       "character_mode": "pip",
-      "pose": 1
+      "pose": 2
     }}
   ]
 }}
@@ -220,19 +234,19 @@ KELUARKAN HANYA JSON VALID dengan struktur persis berikut:
 
     for model_name in models_to_try:
         try:
-            print(f"[2/4] Sutradara AI ({model_name}) sedang menyusun storyboard & tata letak 2D...")
+            print(f"[2/4] Sutradara AI ({model_name}) menyusun storyboard RAPID-CUT ({target_min}-{target_max} adegan)...")
             resp = client.models.generate_content(
                 model=model_name,
                 contents=prompt,
                 config=types.GenerateContentConfig(
-                    temperature=0.45,
+                    temperature=0.5,
                     response_mime_type="application/json",
                 ),
             )
             data = extract_json_object(resp.text or "")
-            if isinstance(data.get("scenes"), list) and len(data["scenes"]) >= 2:
+            if isinstance(data.get("scenes"), list) and len(data["scenes"]) >= 4:
                 print(
-                    f"    -> Storyboard sukses ({model_name}): {len(data['scenes'])} adegan animasi vektor dirancang."
+                    f"    -> Storyboard rapid-cut sukses ({model_name}): {len(data['scenes'])} adegan cepat dirancang!"
                 )
                 return data, model_name
         except Exception as exc:
@@ -242,7 +256,45 @@ KELUARKAN HANYA JSON VALID dengan struktur persis berikut:
 
 
 # ---------------------------------------------------------------------------
-# 5. SANITASI & VALIDASI KODE SVG 3 LAPIS (ANTI-CRASH & ANTI-KOSONG)
+# 5. PEMECAH OTOMATIS ADEGAN TERLALU PANJANG (MAKS 5.5 DETIK)
+# ---------------------------------------------------------------------------
+def enforce_rapid_pacing(scenes: List[Dict[str, Any]], max_scene_dur: float = 5.5) -> List[Dict[str, Any]]:
+    accents = ["cyan", "amber", "emerald", "crimson", "gold"]
+    transitions = ["zoom_pop", "slide_left", "slide_up", "slide_right", "flip_in"]
+    motions = ["bounce", "pulse", "sway", "orbit", "float"]
+    result: List[Dict[str, Any]] = []
+
+    for sc in scenes:
+        dur = sc["end"] - sc["start"]
+        if dur <= max_scene_dur:
+            result.append(sc)
+            continue
+
+        parts = max(2, int(round(dur / 4.0)))
+        sub_dur = dur / parts
+        for p in range(parts):
+            clone = dict(sc)
+            clone["start"] = round(sc["start"] + p * sub_dur, 3)
+            clone["end"] = round(sc["end"] if p == parts - 1 else sc["start"] + (p + 1) * sub_dur, 3)
+            if p > 0:
+                idx_a = accents.index(sc["accent"]) if sc["accent"] in accents else 0
+                clone["accent"] = accents[(idx_a + p) % len(accents)]
+                clone["transition"] = transitions[(sc["id"] + p) % len(transitions)]
+                clone["motion_style"] = motions[(sc["id"] + p) % len(motions)]
+                clone["layout"] = "vector_stage" if p % 2 == 1 else sc["layout"]
+                clone["vector_brief"] = (
+                    f"Close-up dynamic action angle variation #{p+1} of: {sc['vector_brief']}"
+                )
+                clone["sfx"] = "pop" if p % 2 == 1 else "whoosh"
+            result.append(clone)
+
+    for idx, sc in enumerate(result):
+        sc["id"] = idx + 1
+    return result
+
+
+# ---------------------------------------------------------------------------
+# 6. SANITASI & VALIDASI KODE SVG 3 LAPIS (ANTI-CRASH & ANTI-KOSONG)
 # ---------------------------------------------------------------------------
 ACCENT_HEX = {
     "amber": ("#F59E0B", "#FDE68A", "#78350F"),
@@ -255,28 +307,49 @@ ACCENT_HEX = {
 
 def fallback_svg_layers(accent: str, scene_id: int) -> Dict[str, str]:
     main, soft, dark = ACCENT_HEX.get(accent, ACCENT_HEX["emerald"])
+    variant = scene_id % 4
     bg = (
-        f'<circle cx="400" cy="400" r="290" fill="{dark}" opacity="0.45"/>'
-        f'<circle cx="400" cy="400" r="220" fill="none" stroke="{main}" stroke-width="4" stroke-dasharray="18 14" opacity="0.6"/>'
-        f'<circle cx="400" cy="400" r="150" fill="{main}" opacity="0.14"/>'
+        f'<circle cx="400" cy="400" r="285" fill="{dark}" opacity="0.45"/>'
+        f'<circle cx="400" cy="400" r="215" fill="none" stroke="{main}" stroke-width="5" stroke-dasharray="22 14" opacity="0.65"/>'
+        f'<circle cx="400" cy="400" r="145" fill="{main}" opacity="0.16"/>'
     )
-    hero = (
-        f'<g stroke="{soft}" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">'
-        f'<polygon points="400,190 570,295 570,505 400,610 230,505 230,295" fill="{dark}" stroke="{main}" stroke-width="10"/>'
-        f'<circle cx="400" cy="400" r="88" fill="{main}" stroke="#FFFFFF" stroke-width="6"/>'
-        f'<circle cx="400" cy="400" r="36" fill="{soft}" stroke="none"/>'
-        f'<line x1="400" y1="240" x2="400" y2="305"/>'
-        f'<line x1="400" y1="495" x2="400" y2="560"/>'
-        f'<line x1="270" y1="400" x2="310" y2="400"/>'
-        f'<line x1="490" y1="400" x2="530" y2="400"/>'
-        f"</g>"
-    )
+    if variant == 0:
+        hero = (
+            f'<g stroke="{soft}" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">'
+            f'<polygon points="400,190 570,295 570,505 400,610 230,505 230,295" fill="{dark}" stroke="{main}" stroke-width="10"/>'
+            f'<circle cx="400" cy="400" r="92" fill="{main}" stroke="#FFFFFF" stroke-width="6"/>'
+            f'<circle cx="400" cy="400" r="38" fill="{soft}" stroke="none"/>'
+            f"</g>"
+        )
+    elif variant == 1:
+        hero = (
+            f'<g stroke-linecap="round" stroke-linejoin="round">'
+            f'<rect x="240" y="230" width="320" height="340" rx="56" fill="{dark}" stroke="{main}" stroke-width="12"/>'
+            f'<circle cx="400" cy="360" r="78" fill="{main}" stroke="#FFFFFF" stroke-width="6"/>'
+            f'<rect x="305" y="470" width="190" height="28" rx="14" fill="{soft}"/>'
+            f"</g>"
+        )
+    elif variant == 2:
+        hero = (
+            f'<g stroke-linecap="round" stroke-linejoin="round">'
+            f'<circle cx="400" cy="400" r="165" fill="{dark}" stroke="{main}" stroke-width="12"/>'
+            f'<path d="M320 410 L380 470 L495 335" fill="none" stroke="{soft}" stroke-width="24"/>'
+            f"</g>"
+        )
+    else:
+        hero = (
+            f'<g stroke-linecap="round" stroke-linejoin="round">'
+            f'<path d="M400 185 L580 545 L220 545 Z" fill="{dark}" stroke="{main}" stroke-width="12"/>'
+            f'<circle cx="400" cy="425" r="56" fill="{main}" stroke="#FFFFFF" stroke-width="6"/>'
+            f'<circle cx="400" cy="425" r="22" fill="{soft}"/>'
+            f"</g>"
+        )
     fx = (
-        f'<circle cx="200" cy="240" r="14" fill="{soft}" opacity="0.9"/>'
-        f'<circle cx="615" cy="270" r="10" fill="{main}" opacity="0.9"/>'
-        f'<circle cx="590" cy="560" r="16" fill="{soft}" opacity="0.8"/>'
-        f'<circle cx="215" cy="540" r="11" fill="{main}" opacity="0.85"/>'
-        f'<path d="M560 190 L570 212 L592 222 L570 232 L560 254 L550 232 L528 222 L550 212 Z" fill="#FFFFFF" opacity="0.9"/>'
+        f'<circle cx="195" cy="245" r="14" fill="{soft}" opacity="0.9"/>'
+        f'<circle cx="615" cy="265" r="11" fill="{main}" opacity="0.9"/>'
+        f'<circle cx="595" cy="555" r="16" fill="{soft}" opacity="0.85"/>'
+        f'<circle cx="210" cy="535" r="12" fill="{main}" opacity="0.85"/>'
+        f'<path d="M560 190 L570 212 L592 222 L570 232 L560 254 L550 232 L528 222 L550 212 Z" fill="#FFFFFF" opacity="0.95"/>'
     )
     return {"bg": bg, "main": hero, "fx": fx}
 
@@ -322,65 +395,55 @@ def sanitize_svg_fragment(raw: str, prefix: str) -> str:
     return frag
 
 
-def parse_svg_layers(raw_text: str, scene_id: int, accent: str) -> Dict[str, str]:
-    fallback = fallback_svg_layers(accent, scene_id)
+def parse_single_scene_layers(raw_block: str, scene_id: int, accent: str) -> Optional[Dict[str, str]]:
     out = {}
     for key, tag in (("bg", "LAYER_BG"), ("main", "LAYER_MAIN"), ("fx", "LAYER_FX")):
-        m = re.search(rf"<{tag}>(.*?)</{tag}>", raw_text, flags=re.DOTALL | re.IGNORECASE)
-        cleaned = sanitize_svg_fragment(m.group(1), f"s{scene_id}_{key}") if m else ""
-        out[key] = cleaned
+        m = re.search(rf"<{tag}>(.*?)</{tag}>", raw_block, flags=re.DOTALL | re.IGNORECASE)
+        out[key] = sanitize_svg_fragment(m.group(1), f"s{scene_id}_{key}") if m else ""
 
     if not out["main"]:
-        return fallback
+        return None
+    fb = fallback_svg_layers(accent, scene_id)
     if not out["bg"]:
-        out["bg"] = fallback["bg"]
+        out["bg"] = fb["bg"]
     if not out["fx"]:
-        out["fx"] = fallback["fx"]
+        out["fx"] = fb["fx"]
     return out
 
 
 # ---------------------------------------------------------------------------
-# 6. ILUSTRATOR VEKTOR 2D AI PER ADEGAN (KURZGESAGT / FLAT VECTOR STYLE)
+# 7. ILUSTRATOR VEKTOR 2D AI MODE BATCH (4 ADEGAN PER PANGGILAN -> ANTI-LIMIT)
 # ---------------------------------------------------------------------------
-def generate_scene_svg_layers(
-    client: Any, models_to_try: List[str], scene: Dict[str, Any]
-) -> Dict[str, str]:
-    sid = scene["id"]
-    accent = scene["accent"]
-    main_hex, soft_hex, dark_hex = ACCENT_HEX.get(accent, ACCENT_HEX["emerald"])
+def generate_svg_batch(
+    client: Any, models_to_try: List[str], batch_scenes: List[Dict[str, Any]]
+) -> Dict[int, Dict[str, str]]:
+    scene_specs = []
+    for sc in batch_scenes:
+        main_hex, soft_hex, dark_hex = ACCENT_HEX.get(sc["accent"], ACCENT_HEX["emerald"])
+        scene_specs.append(
+            f'- SCENE id="{sc["id"]}": Headline="{sc["headline"]}" | Palette=({main_hex}, {soft_hex}, {dark_hex}) | Brief="{sc["vector_brief"]}"'
+        )
+    spec_text = "\n".join(scene_specs)
 
     prompt = f"""You are a master 2D flat-vector illustrator in the clean, vibrant, geometric Kurzgesagt / modern science-explainer style.
-Draw a rich, unmistakable, layered 2D vector illustration for a vertical science video scene.
+Draw rich, distinct, unmistakable 3-layer 2D vector illustrations for EACH of the following {len(batch_scenes)} scenes:
 
-SCENE CONTEXT:
-- Headline: {scene["headline"]}
-- Badge: {scene["badge"]}
-- Visual Brief: {scene["vector_brief"]}
-- Primary Accent Palette: main={main_hex}, soft={soft_hex}, dark={dark_hex} (combine freely with vivid warm whites, deep navy #0F172A, coral, sky blue, golden yellow, mint green).
+{spec_text}
 
 STRICT CANVAS & DRAWING RULES:
-1. Coordinate space is ALWAYS a square viewBox="0 0 800 800". Center the hero subject cleanly around (400, 400) inside x:110..690, y:110..690 so nothing gets clipped.
-2. Output ONLY pure SVG elements (`<defs>`, `<linearGradient>`, `<radialGradient>`, `<g>`, `<path>`, `<circle>`, `<ellipse>`, `<rect>`, `<polygon>`, `<line>`) split into EXACTLY three XML blocks:
-   - `<LAYER_BG>...</LAYER_BG>`: Soft atmospheric backdrop halo, subtle geometric rings, stylized clouds/floor/glow behind the subject (NO solid opaque full-canvas rectangle!).
-   - `<LAYER_MAIN>...</LAYER_MAIN>`: The detailed, charming, multi-part hero 2D vector object (use 12–28 crisp layered shapes with clean shading, highlights, rounded strokes, and depth so viewers immediately recognize what it is!).
-   - `<LAYER_FX>...</LAYER_FX>`: Floating dynamic accents around the subject (bubbles, steam curves, sparkles, droplets, arrows, tiny stars, heat waves, or floating particles) that will animate independently.
-3. NEVER include `<svg>`, `</svg>`, `<text>`, `<style>`, `<script>`, `<image>`, or `<animate>`. Zero text inside the illustration!
-4. Ensure 100% valid XML syntax (close every tag cleanly, use double quotes on all attributes).
+1. Coordinate space for EVERY scene is viewBox="0 0 800 800". Center the hero object cleanly inside x:115..685, y:115..685.
+2. Wrap each scene inside `<SCENE id="X"> ... </SCENE>` containing EXACTLY three XML blocks:
+   - `<LAYER_BG>...</LAYER_BG>`: Soft glowing backdrop ring, stylized aura, or geometric horizon behind the subject (NO solid full-canvas rectangle!).
+   - `<LAYER_MAIN>...</LAYER_MAIN>`: The crisp, charming, multi-part 2D vector hero object (use 10–22 layered shapes with bold silhouettes, glossy highlights, shading, and vivid colors so it is instantly recognizable).
+   - `<LAYER_FX>...</LAYER_FX>`: Floating dynamic micro-elements around the hero (sparkles, bubbles, steam lines, lightning bolts, motion arrows, droplets, or tiny stars).
+3. NEVER use `<svg>`, `</svg>`, `<text>`, `<style>`, `<script>`, `<image>`, or `<animate>`. Zero text inside illustrations!
+4. Ensure 100% valid XML syntax with double quotes on every attribute.
 
-Return ONLY these three blocks:
-<LAYER_BG>
-...
-</LAYER_BG>
-<LAYER_MAIN>
-...
-</LAYER_MAIN>
-<LAYER_FX>
-...
-</LAYER_FX>
-"""
+Output ONLY the `<SCENE id="..."></SCENE>` blocks for all {len(batch_scenes)} scenes."""
 
     from google.genai import types
 
+    results: Dict[int, Dict[str, str]] = {}
     for model_name in models_to_try[:2]:
         try:
             resp = client.models.generate_content(
@@ -388,36 +451,85 @@ Return ONLY these three blocks:
                 contents=prompt,
                 config=types.GenerateContentConfig(
                     temperature=0.6,
-                    max_output_tokens=4096,
+                    max_output_tokens=8192,
                 ),
             )
             raw = resp.text or ""
-            layers = parse_svg_layers(raw, sid, accent)
-            if layers["main"] != fallback_svg_layers(accent, sid)["main"]:
-                print(f"    -> [Vektor 2D AI] Adegan {sid} ({scene['headline'][:28]}): 3 lapis SVG siap!")
-                return layers
-            print(f"    -> [Vektor 2D retry] Adegan {sid} format XML kurang rapi di {model_name}, mencoba cadangan...")
+            for sc in batch_scenes:
+                sid = sc["id"]
+                if sid in results:
+                    continue
+                m = re.search(
+                    rf'<SCENE\s+id=["\']?{sid}["\']?\s*>(.*?)</SCENE>',
+                    raw,
+                    flags=re.DOTALL | re.IGNORECASE,
+                )
+                if m:
+                    parsed = parse_single_scene_layers(m.group(1), sid, sc["accent"])
+                    if parsed:
+                        results[sid] = parsed
+            if len(results) == len(batch_scenes):
+                ids_str = ", ".join(str(s["id"]) for s in batch_scenes)
+                print(f"    -> [Batch Vektor 2D AI] Adegan [{ids_str}] sukses ({model_name})!")
+                return results
         except Exception as exc:
             msg = str(exc)
-            print(f"    -> [Vektor 2D skip] Adegan {sid} ({model_name}): {msg[:120]}")
+            print(f"    -> [Batch Vektor retry] ({model_name}): {msg[:120]}")
             if "429" in msg:
-                time.sleep(4.0)
+                time.sleep(5.0)
 
-    print(f"    -> [Vektor Geometris Cadangan] Adegan {sid} memakai vektor bawaan.")
-    return fallback_svg_layers(accent, sid)
+    # Coba ulang satuan khusus adegan yang belum lolos XML
+    for sc in batch_scenes:
+        sid = sc["id"]
+        if sid in results:
+            continue
+        single = generate_single_svg_retry(client, models_to_try, sc)
+        results[sid] = single or fallback_svg_layers(sc["accent"], sid)
+
+    return results
+
+
+def generate_single_svg_retry(
+    client: Any, models_to_try: List[str], sc: Dict[str, Any]
+) -> Optional[Dict[str, str]]:
+    sid = sc["id"]
+    main_hex, soft_hex, dark_hex = ACCENT_HEX.get(sc["accent"], ACCENT_HEX["emerald"])
+    prompt = f"""Draw a vibrant flat-2D vector illustration (viewBox="0 0 800 800") for: {sc["vector_brief"]}.
+Colors: {main_hex}, {soft_hex}, {dark_hex}, white. No <svg>, no <text>, valid XML only.
+Return ONLY:
+<LAYER_BG>...</LAYER_BG>
+<LAYER_MAIN>...</LAYER_MAIN>
+<LAYER_FX>...</LAYER_FX>"""
+    from google.genai import types
+
+    for model_name in models_to_try[:2]:
+        try:
+            resp = client.models.generate_content(
+                model=model_name,
+                contents=prompt,
+                config=types.GenerateContentConfig(temperature=0.55, max_output_tokens=3072),
+            )
+            parsed = parse_single_scene_layers(resp.text or "", sid, sc["accent"])
+            if parsed:
+                print(f"    -> [Vektor 2D Retry] Adegan {sid} berhasil diperbaiki!")
+                return parsed
+        except Exception:
+            time.sleep(2.0)
+    return None
 
 
 # ---------------------------------------------------------------------------
-# 7. NORMALISASI & FALLBACK STORYBOARD
+# 8. NORMALISASI & FALLBACK STORYBOARD RAPID-CUT
 # ---------------------------------------------------------------------------
 def build_fallback_plan(duration: float, segments: List[Dict[str, Any]]) -> Dict[str, Any]:
-    print("[2/4] Menyusun storyboard otomatis dari segmen Whisper...")
-    target_scenes = min(8, max(5, len(segments)))
+    print("[2/4] Menyusun storyboard rapid-cut otomatis dari segmen Whisper...")
+    target_scenes = max(10, min(22, int(round(duration / 4.0))))
     step_dur = duration / target_scenes
-    accents = ["amber", "cyan", "emerald", "crimson", "gold"]
-    sfx_list = ["boom", "whoosh", "ding", "warning", "tick", "pop"]
-    motions = ["float", "pulse", "sway", "bounce", "orbit"]
-    poses = [1, 4, 7, 8, 6, 2, 5, 9]
+    accents = ["cyan", "amber", "emerald", "crimson", "gold"]
+    sfx_list = ["boom", "whoosh", "pop", "ding", "warning", "tick"]
+    motions = ["bounce", "pulse", "sway", "orbit", "float"]
+    transitions = ["zoom_pop", "slide_left", "slide_up", "slide_right", "flip_in"]
+    poses = [1, 2, 4, 7, 8, 6, 3, 5, 9]
 
     scenes = []
     for i in range(target_scenes):
@@ -429,7 +541,10 @@ def build_fallback_plan(duration: float, segments: List[Dict[str, Any]]) -> Dict
             if seg["start"] <= mid <= seg["end"] or (seg["start"] >= st and seg["start"] < en):
                 matching_text = seg["text"]
                 break
-        headline = " ".join(matching_text.split()[:4]).upper() or f"POIN {i + 1}"
+        words_seg = matching_text.split()
+        headline = " ".join(words_seg[:4]).upper() or f"POIN {i + 1}"
+        tag1 = " ".join(words_seg[:2]).upper()[:18] or "CEK FAKTA!"
+        tag2 = " ".join(words_seg[2:4]).upper()[:18] or "SAINS NYATA!"
         scenes.append(
             {
                 "id": i + 1,
@@ -437,8 +552,10 @@ def build_fallback_plan(duration: float, segments: List[Dict[str, Any]]) -> Dict
                 "end": en,
                 "step_index": min(4, int((i / max(1, target_scenes - 1)) * 4)),
                 "layout": "vector_stage",
+                "transition": transitions[i % len(transitions)],
                 "badge": "FAKTA SAINS" if i > 0 else "MITOS VS FAKTA",
                 "headline": headline[:36],
+                "micro_tags": [tag1, tag2],
                 "metric_value": "",
                 "metric_label": "",
                 "compare_left": "",
@@ -451,7 +568,7 @@ def build_fallback_plan(duration: float, segments: List[Dict[str, Any]]) -> Dict
                 "motion_style": motions[i % len(motions)],
                 "vector_brief": f"Clean flat 2D science explainer icon representing: {matching_text[:120]}",
                 "sfx": sfx_list[i % len(sfx_list)],
-                "character_mode": "pip" if i in (0, 2, target_scenes - 1) else "hidden",
+                "character_mode": "pip" if i in (0, 3, 7, 12, target_scenes - 1) else "hidden",
                 "pose": poses[i % len(poses)],
             }
         )
@@ -470,27 +587,31 @@ def normalize_scenes(plan: Dict[str, Any], duration: float) -> Dict[str, Any]:
     valid_modes = {"hero", "pip", "hidden"}
     valid_layouts = {"vector_stage", "compare_split", "gauge_meter", "checklist_steps"}
     valid_motions = {"float", "pulse", "sway", "bounce", "orbit"}
+    valid_transitions = {"zoom_pop", "slide_left", "slide_right", "slide_up", "flip_in"}
 
     cleaned = []
     for idx, sc in enumerate(raw_scenes):
         st = max(0.0, float(sc.get("start", 0.0)))
         en = min(duration, float(sc.get("end", duration)))
         if en <= st:
-            en = min(duration, st + 3.0)
+            en = min(duration, st + 2.8)
         pose_num = max(1, min(9, int(sc.get("pose", 1) or 1)))
         layout = sc.get("layout") if sc.get("layout") in valid_layouts else "vector_stage"
         pts = sc.get("points") if isinstance(sc.get("points"), list) else []
-        pts = [str(p).strip()[:38] for p in pts if str(p).strip()][:3]
+        pts = [str(p).strip()[:36] for p in pts if str(p).strip()][:3]
         if layout == "checklist_steps" and len(pts) < 2:
             layout = "vector_stage"
-        comp_l = str(sc.get("compare_left", "") or "").strip().upper()[:30]
-        comp_r = str(sc.get("compare_right", "") or "").strip().upper()[:30]
+        comp_l = str(sc.get("compare_left", "") or "").strip().upper()[:28]
+        comp_r = str(sc.get("compare_right", "") or "").strip().upper()[:28]
         if layout == "compare_split" and (not comp_l or not comp_r):
             layout = "vector_stage"
         meter_val = str(sc.get("meter_value", "") or "").strip().upper()[:14]
         meter_pct = max(0, min(100, int(sc.get("meter_percent", 0) or 0)))
         if layout == "gauge_meter" and not meter_val:
             layout = "vector_stage"
+
+        mtags_raw = sc.get("micro_tags") if isinstance(sc.get("micro_tags"), list) else []
+        micro_tags = [str(t).strip().upper()[:20] for t in mtags_raw if str(t).strip()][:2]
 
         cleaned.append(
             {
@@ -499,8 +620,12 @@ def normalize_scenes(plan: Dict[str, Any], duration: float) -> Dict[str, Any]:
                 "end": round(en, 3),
                 "step_index": max(0, min(4, int(sc.get("step_index", 0) or 0))),
                 "layout": layout,
+                "transition": sc.get("transition")
+                if sc.get("transition") in valid_transitions
+                else list(valid_transitions)[idx % len(valid_transitions)],
                 "badge": str(sc.get("badge", "SAINS")).upper()[:24],
-                "headline": str(sc.get("headline", "")).upper()[:42],
+                "headline": str(sc.get("headline", "")).upper()[:40],
+                "micro_tags": micro_tags,
                 "metric_value": str(sc.get("metric_value", "") or "").upper()[:14],
                 "metric_label": str(sc.get("metric_label", "") or "").upper()[:26],
                 "compare_left": comp_l,
@@ -512,11 +637,11 @@ def normalize_scenes(plan: Dict[str, Any], duration: float) -> Dict[str, Any]:
                 "accent": sc.get("accent") if sc.get("accent") in valid_accents else "emerald",
                 "motion_style": sc.get("motion_style")
                 if sc.get("motion_style") in valid_motions
-                else "float",
+                else "bounce",
                 "vector_brief": str(
                     sc.get("vector_brief", "Vibrant flat 2D science icon with glowing particles")
                 ).strip(),
-                "sfx": sc.get("sfx") if sc.get("sfx") in valid_sfx else "whoosh",
+                "sfx": sc.get("sfx") if sc.get("sfx") in valid_sfx else "pop",
                 "character_mode": sc.get("character_mode")
                 if sc.get("character_mode") in valid_modes
                 else "hidden",
@@ -532,9 +657,12 @@ def normalize_scenes(plan: Dict[str, Any], duration: float) -> Dict[str, Any]:
         for i in range(len(cleaned) - 1):
             cleaned[i]["end"] = cleaned[i + 1]["start"]
             if cleaned[i]["end"] <= cleaned[i]["start"]:
-                cleaned[i]["end"] = round(cleaned[i]["start"] + 1.5, 3)
+                cleaned[i]["end"] = round(cleaned[i]["start"] + 1.8, 3)
                 cleaned[i + 1]["start"] = cleaned[i]["end"]
         cleaned[-1]["end"] = duration
+
+    # Pastikan tidak ada adegan lambat melebihi 5.5 detik
+    cleaned = enforce_rapid_pacing(cleaned, max_scene_dur=5.5)
 
     steps = plan.get("progress_steps") or ["MITOS", "ANALOGI", "SAINS", "FAKTA", "SOLUSI"]
     steps = [str(x).upper()[:12] for x in steps[:5]]
@@ -556,7 +684,7 @@ def main():
         raise FileNotFoundError(f"File {AUDIO_PATH} tidak ditemukan!")
 
     duration, segments, words = transcribe_audio(AUDIO_PATH)
-    caption_chunks = build_caption_chunks(words, max_words=5)
+    caption_chunks = build_caption_chunks(words, max_words=4)
 
     client = None
     models_to_try: List[str] = []
@@ -582,22 +710,27 @@ def main():
     timeline = normalize_scenes(plan, duration)
     timeline["captions"] = caption_chunks
 
-    print("[3/4] Ilustrator AI sedang menggambar animasi vektor SVG 2D (3 lapis per adegan)...")
-    for sc in timeline["scenes"]:
+    scenes = timeline["scenes"]
+    print(f"[3/4] Menggambar {len(scenes)} adegan animasi vektor 2D dalam mode Batch Cepat...")
+    batch_size = 4
+    for i in range(0, len(scenes), batch_size):
+        batch = scenes[i : i + batch_size]
         if client and models_to_try:
-            layers = generate_scene_svg_layers(client, models_to_try, sc)
-            time.sleep(1.2)
+            batch_map = generate_svg_batch(client, models_to_try, batch)
+            time.sleep(1.8)
         else:
-            layers = fallback_svg_layers(sc["accent"], sc["id"])
-        sc["svg_bg"] = layers["bg"]
-        sc["svg_main"] = layers["main"]
-        sc["svg_fx"] = layers["fx"]
+            batch_map = {sc["id"]: fallback_svg_layers(sc["accent"], sc["id"]) for sc in batch}
+        for sc in batch:
+            layers = batch_map.get(sc["id"]) or fallback_svg_layers(sc["accent"], sc["id"])
+            sc["svg_bg"] = layers["bg"]
+            sc["svg_main"] = layers["main"]
+            sc["svg_fx"] = layers["fx"]
 
     os.makedirs(os.path.dirname(TIMELINE_OUT), exist_ok=True)
     with open(TIMELINE_OUT, "w", encoding="utf-8") as f:
         json.dump(timeline, f, ensure_ascii=False, indent=2)
 
-    print(f"[4/4] Selesai! Timeline animasi vektor 2D murni tersimpan di {TIMELINE_OUT}.")
+    print(f"[4/4] Selesai! {len(scenes)} adegan rapid-cut tersimpan di {TIMELINE_OUT}.")
 
 
 if __name__ == "__main__":
