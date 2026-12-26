@@ -4,7 +4,6 @@ import {
   Audio,
   Img,
   Loop,
-  OffthreadVideo,
   Sequence,
   interpolate,
   spring,
@@ -31,26 +30,66 @@ interface AutoScene {
   start: number;
   end: number;
   step_index: number;
+  layout?: "vector_stage" | "compare_split" | "gauge_meter" | "checklist_steps" | string;
   badge: string;
   headline: string;
-  metric_value: string;
-  metric_label: string;
+  metric_value?: string;
+  metric_label?: string;
+  compare_left?: string;
+  compare_right?: string;
+  meter_label?: string;
+  meter_value?: string;
+  meter_percent?: number;
+  points?: string[];
   accent: string;
+  motion_style?: "float" | "pulse" | "sway" | "bounce" | "orbit" | string;
   sfx: string;
   character_mode: "hero" | "pip" | "hidden" | string;
   pose: number;
-  camera_motion: "zoom_in" | "zoom_out" | "pan_left" | "pan_right" | string;
-  asset_path: string;
-  asset_kind: "video" | "image" | "none" | string;
-  media_duration: number;
+  svg_bg?: string;
+  svg_main?: string;
+  svg_fx?: string;
 }
 
-const ACCENTS: Record<string, { main: string; soft: string; glow: string }> = {
-  amber: { main: "#F59E0B", soft: "#FEF3C7", glow: "rgba(245, 158, 11, 0.45)" },
-  cyan: { main: "#38BDF8", soft: "#E0F2FE", glow: "rgba(56, 189, 248, 0.45)" },
-  emerald: { main: "#10B981", soft: "#D1FAE5", glow: "rgba(16, 185, 129, 0.48)" },
-  crimson: { main: "#F43F5E", soft: "#FFE4E6", glow: "rgba(244, 63, 94, 0.48)" },
-  gold: { main: "#FACC15", soft: "#FEF9C3", glow: "rgba(250, 204, 21, 0.50)" },
+const ACCENTS: Record<
+  string,
+  { main: string; soft: string; glow: string; bgTop: string; bgMid: string }
+> = {
+  amber: {
+    main: "#F59E0B",
+    soft: "#FEF3C7",
+    glow: "rgba(245, 158, 11, 0.36)",
+    bgTop: "#1C1306",
+    bgMid: "#0B1120",
+  },
+  cyan: {
+    main: "#38BDF8",
+    soft: "#E0F2FE",
+    glow: "rgba(56, 189, 248, 0.36)",
+    bgTop: "#061B2E",
+    bgMid: "#071022",
+  },
+  emerald: {
+    main: "#10B981",
+    soft: "#D1FAE5",
+    glow: "rgba(16, 185, 129, 0.36)",
+    bgTop: "#051F1B",
+    bgMid: "#071220",
+  },
+  crimson: {
+    main: "#F43F5E",
+    soft: "#FFE4E6",
+    glow: "rgba(244, 63, 94, 0.36)",
+    bgTop: "#240814",
+    bgMid: "#0C0E1D",
+  },
+  gold: {
+    main: "#FACC15",
+    soft: "#FEF9C3",
+    glow: "rgba(250, 204, 21, 0.38)",
+    bgTop: "#1F1906",
+    bgMid: "#0B1120",
+  },
 };
 
 const SFX_FILES: Record<string, string> = {
@@ -62,103 +101,480 @@ const SFX_FILES: Record<string, string> = {
   pop: "sfx/sfx_pop.wav",
 };
 
-const SceneVisualLayer: React.FC<{
+const AMBIENT_DOTS = [
+  { x: 110, y: 310, r: 5, speed: 0.7, phase: 0.2 },
+  { x: 940, y: 360, r: 7, speed: 0.9, phase: 1.4 },
+  { x: 180, y: 740, r: 6, speed: 0.6, phase: 2.5 },
+  { x: 890, y: 780, r: 5, speed: 1.1, phase: 0.9 },
+  { x: 140, y: 1180, r: 8, speed: 0.8, phase: 3.1 },
+  { x: 920, y: 1120, r: 6, speed: 0.75, phase: 4.2 },
+  { x: 520, y: 460, r: 4, speed: 1.0, phase: 1.9 },
+  { x: 760, y: 520, r: 5, speed: 0.85, phase: 5.0 },
+  { x: 310, y: 1020, r: 4, speed: 0.95, phase: 2.1 },
+  { x: 780, y: 1290, r: 7, speed: 0.65, phase: 3.8 },
+];
+
+const VectorSceneStage: React.FC<{
   scene: AutoScene;
-  accent: { main: string; soft: string; glow: string };
+  accent: { main: string; soft: string; glow: string; bgTop: string; bgMid: string };
 }> = ({ scene, accent }) => {
   const localFrame = useCurrentFrame();
   const { fps } = useVideoConfig();
-  const sceneDurFrames = Math.max(15, Math.round((scene.end - scene.start) * fps));
-  const p = Math.min(1, localFrame / sceneDurFrames);
+  const t = localFrame / Math.max(1, fps);
 
-  let scale = 1.08;
-  let tx = 0;
-  if (scene.camera_motion === "zoom_in") {
-    scale = interpolate(p, [0, 1], [1.02, 1.15]);
-  } else if (scene.camera_motion === "zoom_out") {
-    scale = interpolate(p, [0, 1], [1.16, 1.03]);
-  } else if (scene.camera_motion === "pan_left") {
-    scale = 1.14;
-    tx = interpolate(p, [0, 1], [35, -35]);
-  } else if (scene.camera_motion === "pan_right") {
-    scale = 1.14;
-    tx = interpolate(p, [0, 1], [-35, 35]);
-  }
-
-  const fade = interpolate(localFrame, [0, 8], [0, 1], { extrapolateRight: "clamp" });
-  const flashOpacity = interpolate(localFrame, [0, 7], [0.22, 0], {
+  const fadeIn = interpolate(localFrame, [0, 8], [0, 1], { extrapolateRight: "clamp" });
+  const flashOpacity = interpolate(localFrame, [0, 8], [0.2, 0], {
     extrapolateRight: "clamp",
   });
 
-  const loopFrames = Math.max(
-    30,
-    Math.floor(Math.max(2.0, (scene.media_duration || 6.0) - 0.25) * fps)
-  );
+  const enterSpring = spring({
+    frame: localFrame,
+    fps,
+    config: { damping: 14, stiffness: 150, mass: 0.85 },
+  });
+
+  const fxSpring = spring({
+    frame: Math.max(0, localFrame - 6),
+    fps,
+    config: { damping: 16, stiffness: 130 },
+  });
+
+  // Gerak utama vektor 2D sinkron frame-by-frame
+  const motion = scene.motion_style || "float";
+  let mainTx = 0;
+  let mainTy = 0;
+  let mainRot = 0;
+  let mainScale = 1.0;
+
+  if (motion === "float") {
+    mainTy = Math.sin(t * 2.1) * 14;
+    mainRot = Math.sin(t * 1.3) * 2.2;
+  } else if (motion === "pulse") {
+    mainScale = 1.0 + Math.sin(t * 3.0) * 0.048;
+    mainTy = Math.sin(t * 1.5) * 6;
+  } else if (motion === "sway") {
+    mainRot = Math.sin(t * 2.0) * 4.5;
+    mainTx = Math.sin(t * 2.0) * 10;
+  } else if (motion === "bounce") {
+    mainTy = -Math.abs(Math.sin(t * 2.8)) * 20;
+    mainScale = 1.0 + Math.abs(Math.sin(t * 2.8)) * 0.03;
+  } else if (motion === "orbit") {
+    mainTx = Math.cos(t * 1.8) * 14;
+    mainTy = Math.sin(t * 1.8) * 12;
+  }
+
+  // Lapisan latar & efek bergerak independen
+  const bgScale = 1.0 + Math.sin(t * 1.1) * 0.035;
+  const bgRot = Math.sin(t * 0.6) * 3.0;
+  const fxTy = Math.sin(t * 3.2 + 0.8) * 16;
+  const fxTx = Math.cos(t * 2.2) * 8;
+  const fxOpacity = 0.82 + Math.sin(t * 3.6) * 0.18;
+
+  const layout = scene.layout || "vector_stage";
+  const hasLowerWidget =
+    layout === "compare_split" ||
+    layout === "gauge_meter" ||
+    layout === "checklist_steps" ||
+    Boolean(scene.metric_value);
+
+  const stageSize =
+    layout === "checklist_steps"
+      ? 430
+      : hasLowerWidget
+      ? 490
+      : 640;
+
+  const stageTop =
+    layout === "checklist_steps"
+      ? 435
+      : hasLowerWidget
+      ? 445
+      : 525;
+
+  const meterProgress = spring({
+    frame: Math.max(0, localFrame - 10),
+    fps,
+    config: { damping: 18, stiffness: 90 },
+  });
+
+  const targetPct = Math.max(5, Math.min(100, scene.meter_percent || 70));
+  const animatedPct = interpolate(meterProgress, [0, 1], [0, targetPct]);
 
   return (
-    <AbsoluteFill style={{ opacity: fade, backgroundColor: "#04090F" }}>
-      {scene.asset_kind === "video" && scene.asset_path ? (
-        <AbsoluteFill
-          style={{
-            transform: `scale(${scale}) translateX(${tx}px)`,
-          }}
-        >
-          <Loop durationInFrames={loopFrames}>
-            <OffthreadVideo
-              src={staticFile(scene.asset_path)}
-              muted
-              style={{
-                width: "100%",
-                height: "100%",
-                objectFit: "cover",
-              }}
-            />
-          </Loop>
-        </AbsoluteFill>
-      ) : scene.asset_kind === "image" && scene.asset_path ? (
-        <AbsoluteFill
-          style={{
-            transform: `scale(${scale}) translateX(${tx}px)`,
-          }}
-        >
-          <Img
-            src={staticFile(scene.asset_path)}
-            style={{
-              width: "100%",
-              height: "100%",
-              objectFit: "cover",
-            }}
-          />
-        </AbsoluteFill>
-      ) : (
-        <AbsoluteFill
-          style={{
-            background: `radial-gradient(circle at 50% 42%, ${accent.glow} 0%, #07131E 52%, #020509 100%)`,
-          }}
-        >
-          <AbsoluteFill
-            style={{
-              backgroundImage: `linear-gradient(rgba(255,255,255,0.06) 1px, transparent 1px),
-                                linear-gradient(90deg, rgba(255,255,255,0.06) 1px, transparent 1px)`,
-              backgroundSize: "72px 72px",
-              backgroundPosition: `0px ${(localFrame * 1.4) % 72}px`,
-            }}
-          />
-        </AbsoluteFill>
-      )}
-
+    <AbsoluteFill style={{ opacity: fadeIn }}>
+      {/* Latar atmosfer sains 2D bersih */}
       <AbsoluteFill
         style={{
-          background:
-            "linear-gradient(180deg, rgba(2,6,14,0.84) 0%, rgba(2,6,14,0.22) 26%, rgba(2,6,14,0.16) 58%, rgba(2,6,14,0.88) 88%, rgba(2,6,14,0.96) 100%)",
+          background: `radial-gradient(circle at 50% 44%, ${accent.glow} 0%, ${accent.bgTop} 36%, ${accent.bgMid} 74%, #030712 100%)`,
         }}
       />
 
+      {/* Pola titik halus bergerak */}
+      <AbsoluteFill
+        style={{
+          backgroundImage: `radial-gradient(rgba(255,255,255,0.09) 1.5px, transparent 1.5px)`,
+          backgroundSize: "48px 48px",
+          backgroundPosition: `${(localFrame * 0.35) % 48}px ${(localFrame * 0.55) % 48}px`,
+          opacity: 0.65,
+        }}
+      />
+
+      {/* Partikel bokeh melayang */}
+      <AbsoluteFill style={{ pointerEvents: "none" }}>
+        {AMBIENT_DOTS.map((d, idx) => {
+          const dy = Math.sin(t * d.speed + d.phase) * 24;
+          const dx = Math.cos(t * d.speed * 0.7 + d.phase) * 14;
+          const op = 0.22 + (Math.sin(t * 2.0 + d.phase) + 1) * 0.22;
+          return (
+            <div
+              key={idx}
+              style={{
+                position: "absolute",
+                left: d.x + dx,
+                top: d.y + dy,
+                width: d.r * 2,
+                height: d.r * 2,
+                borderRadius: "50%",
+                backgroundColor: idx % 2 === 0 ? accent.soft : accent.main,
+                opacity: op,
+                boxShadow: `0 0 ${d.r * 3}px ${accent.main}`,
+              }}
+            />
+          );
+        })}
+      </AbsoluteFill>
+
+      {/* PANGGUNG ANIMASI VEKTOR 2D 3-LAPIS */}
+      <div
+        style={{
+          position: "absolute",
+          top: stageTop,
+          left: 0,
+          right: 0,
+          display: "flex",
+          justifyContent: "center",
+          alignItems: "center",
+          pointerEvents: "none",
+        }}
+      >
+        <div
+          style={{
+            position: "relative",
+            width: stageSize,
+            height: stageSize,
+          }}
+        >
+          {/* Halo cahaya lembut di belakang objek vektor */}
+          <div
+            style={{
+              position: "absolute",
+              inset: 40,
+              borderRadius: "50%",
+              background: `radial-gradient(circle, ${accent.glow} 0%, rgba(0,0,0,0) 70%)`,
+              transform: `scale(${bgScale})`,
+            }}
+          />
+
+          {/* Lapis 1: Background SVG */}
+          {scene.svg_bg ? (
+            <svg
+              viewBox="0 0 800 800"
+              style={{
+                position: "absolute",
+                inset: 0,
+                width: "100%",
+                height: "100%",
+                transform: `scale(${interpolate(enterSpring, [0, 1], [0.82, 1]) * bgScale}) rotate(${bgRot}deg)`,
+                opacity: enterSpring,
+              }}
+              dangerouslySetInnerHTML={{ __html: scene.svg_bg }}
+            />
+          ) : null}
+
+          {/* Lapis 2: Objek Utama Vektor 2D */}
+          {scene.svg_main ? (
+            <svg
+              viewBox="0 0 800 800"
+              style={{
+                position: "absolute",
+                inset: 0,
+                width: "100%",
+                height: "100%",
+                transform: `translate(${mainTx}px, ${
+                  mainTy + interpolate(enterSpring, [0, 1], [54, 0])
+                }px) scale(${interpolate(enterSpring, [0, 1], [0.68, 1]) * mainScale}) rotate(${mainRot}deg)`,
+                opacity: enterSpring,
+                filter: "drop-shadow(0 18px 28px rgba(0,0,0,0.55))",
+              }}
+              dangerouslySetInnerHTML={{ __html: scene.svg_main }}
+            />
+          ) : null}
+
+          {/* Lapis 3: Efek Partikel / Uap / Gelembung Independen */}
+          {scene.svg_fx ? (
+            <svg
+              viewBox="0 0 800 800"
+              style={{
+                position: "absolute",
+                inset: 0,
+                width: "100%",
+                height: "100%",
+                transform: `translate(${fxTx}px, ${fxTy}px) scale(${interpolate(
+                  fxSpring,
+                  [0, 1],
+                  [0.75, 1]
+                )})`,
+                opacity: fxSpring * fxOpacity,
+              }}
+              dangerouslySetInnerHTML={{ __html: scene.svg_fx }}
+            />
+          ) : null}
+        </div>
+      </div>
+
+      {/* WIDGET INFOGRAFIS DINAMIS SESUAI LAYOUT ADEGAN */}
+      {layout === "compare_split" && scene.compare_left && scene.compare_right ? (
+        <div
+          style={{
+            position: "absolute",
+            top: 970,
+            left: 52,
+            right: 52,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 18,
+            transform: `translateY(${interpolate(fxSpring, [0, 1], [32, 0])}px)`,
+            opacity: fxSpring,
+          }}
+        >
+          <div
+            style={{
+              flex: 1,
+              padding: "22px 20px",
+              borderRadius: 24,
+              background: "rgba(244, 63, 94, 0.16)",
+              border: "2px solid rgba(244, 63, 94, 0.65)",
+              backdropFilter: "blur(12px)",
+              textAlign: "center",
+            }}
+          >
+            <div style={{ fontSize: 18, fontWeight: 800, color: "#FDA4AF", letterSpacing: 1.2 }}>
+              SEBELUM / MITOS
+            </div>
+            <div style={{ marginTop: 8, fontSize: 28, fontWeight: 900, color: "#FFFFFF", lineHeight: 1.2 }}>
+              {scene.compare_left}
+            </div>
+          </div>
+
+          <div
+            style={{
+              width: 68,
+              height: 68,
+              borderRadius: "50%",
+              background: "linear-gradient(135deg, #F59E0B, #FACC15)",
+              color: "#030712",
+              fontSize: 26,
+              fontWeight: 900,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              flexShrink: 0,
+              boxShadow: "0 0 28px rgba(250, 204, 21, 0.55)",
+            }}
+          >
+            VS
+          </div>
+
+          <div
+            style={{
+              flex: 1,
+              padding: "22px 20px",
+              borderRadius: 24,
+              background: "rgba(16, 185, 129, 0.16)",
+              border: "2px solid rgba(16, 185, 129, 0.72)",
+              backdropFilter: "blur(12px)",
+              textAlign: "center",
+            }}
+          >
+            <div style={{ fontSize: 18, fontWeight: 800, color: "#6EE7B7", letterSpacing: 1.2 }}>
+              REALITA / FAKTA
+            </div>
+            <div style={{ marginTop: 8, fontSize: 28, fontWeight: 900, color: "#FFFFFF", lineHeight: 1.2 }}>
+              {scene.compare_right}
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {layout === "gauge_meter" && scene.meter_value ? (
+        <div
+          style={{
+            position: "absolute",
+            top: 970,
+            left: 84,
+            right: 84,
+            padding: "24px 32px",
+            borderRadius: 26,
+            background: "rgba(8, 15, 29, 0.78)",
+            border: `2px solid ${accent.main}`,
+            backdropFilter: "blur(14px)",
+            boxShadow: `0 18px 40px rgba(0,0,0,0.45), 0 0 24px ${accent.glow}`,
+            transform: `translateY(${interpolate(fxSpring, [0, 1], [32, 0])}px)`,
+            opacity: fxSpring,
+          }}
+        >
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "baseline",
+              marginBottom: 14,
+            }}
+          >
+            <span style={{ fontSize: 22, fontWeight: 800, color: accent.soft, letterSpacing: 1.2 }}>
+              {scene.meter_label || "INDIKATOR SAINS"}
+            </span>
+            <span style={{ fontSize: 48, fontWeight: 900, color: "#FACC15", lineHeight: 1 }}>
+              {scene.meter_value}
+            </span>
+          </div>
+          <div
+            style={{
+              width: "100%",
+              height: 22,
+              borderRadius: 999,
+              background: "rgba(255,255,255,0.14)",
+              overflow: "hidden",
+              padding: 3,
+            }}
+          >
+            <div
+              style={{
+                width: `${animatedPct}%`,
+                height: "100%",
+                borderRadius: 999,
+                background: `linear-gradient(90deg, ${accent.main}, #FACC15)`,
+                boxShadow: `0 0 18px ${accent.main}`,
+              }}
+            />
+          </div>
+        </div>
+      ) : null}
+
+      {layout === "checklist_steps" && scene.points && scene.points.length > 0 ? (
+        <div
+          style={{
+            position: "absolute",
+            top: 895,
+            left: 72,
+            right: 72,
+            display: "flex",
+            flexDirection: "column",
+            gap: 14,
+          }}
+        >
+          {scene.points.slice(0, 3).map((pt, idx) => {
+            const itemSpring = spring({
+              frame: Math.max(0, localFrame - (8 + idx * 14)),
+              fps,
+              config: { damping: 16, stiffness: 140 },
+            });
+            return (
+              <div
+                key={idx}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  gap: 18,
+                  padding: "16px 24px",
+                  borderRadius: 20,
+                  background: "rgba(8, 16, 30, 0.80)",
+                  border: `1.5px solid ${accent.main}`,
+                  backdropFilter: "blur(12px)",
+                  transform: `translateX(${interpolate(itemSpring, [0, 1], [-45, 0])}px)`,
+                  opacity: itemSpring,
+                }}
+              >
+                <div
+                  style={{
+                    width: 40,
+                    height: 40,
+                    borderRadius: 12,
+                    background: accent.main,
+                    color: "#030712",
+                    fontSize: 22,
+                    fontWeight: 900,
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    flexShrink: 0,
+                  }}
+                >
+                  {idx + 1}
+                </div>
+                <div style={{ fontSize: 27, fontWeight: 800, color: "#FFFFFF", lineHeight: 1.2 }}>
+                  {pt}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+
+      {layout === "vector_stage" && scene.metric_value ? (
+        <div
+          style={{
+            position: "absolute",
+            top: 985,
+            left: 0,
+            right: 0,
+            display: "flex",
+            justifyContent: "center",
+            transform: `translateY(${interpolate(fxSpring, [0, 1], [28, 0])}px)`,
+            opacity: fxSpring,
+          }}
+        >
+          <div
+            style={{
+              padding: "16px 38px",
+              borderRadius: 24,
+              background: "rgba(8, 15, 29, 0.82)",
+              border: `2px solid ${accent.main}`,
+              backdropFilter: "blur(14px)",
+              boxShadow: `0 16px 36px rgba(0,0,0,0.5), 0 0 24px ${accent.glow}`,
+              display: "flex",
+              flexDirection: "column",
+              alignItems: "center",
+            }}
+          >
+            <div style={{ fontSize: 58, fontWeight: 900, color: "#FACC15", lineHeight: 1.0 }}>
+              {scene.metric_value}
+            </div>
+            {scene.metric_label ? (
+              <div
+                style={{
+                  marginTop: 6,
+                  fontSize: 21,
+                  fontWeight: 800,
+                  color: accent.soft,
+                  letterSpacing: 1.2,
+                }}
+              >
+                {scene.metric_label}
+              </div>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+
+      {/* Kilatan transisi singkat antar adegan */}
       <AbsoluteFill
         style={{
           backgroundColor: accent.main,
           opacity: flashOpacity,
           mixBlendMode: "screen",
+          pointerEvents: "none",
         }}
       />
     </AbsoluteFill>
@@ -171,8 +587,8 @@ export const BektiAutoReels: React.FC = () => {
   const nowSec = frame / fps;
   const totalProgress = Math.min(1, frame / Math.max(1, durationInFrames));
 
-  const scenes = (timelineData.scenes || []) as AutoScene[];
-  const captions = (timelineData.captions || []) as CaptionChunk[];
+  const scenes = ((timelineData.scenes || []) as unknown) as AutoScene[];
+  const captions = ((timelineData.captions || []) as unknown) as CaptionChunk[];
   const steps = (timelineData.progress_steps || [
     "MITOS",
     "ANALOGI",
@@ -211,7 +627,7 @@ export const BektiAutoReels: React.FC = () => {
   return (
     <AbsoluteFill
       style={{
-        backgroundColor: "#020509",
+        backgroundColor: "#030712",
         fontFamily: "'Segoe UI', Inter, system-ui, -apple-system, sans-serif",
         color: "#FFFFFF",
         overflow: "hidden",
@@ -230,7 +646,7 @@ export const BektiAutoReels: React.FC = () => {
         const sfxPath = SFX_FILES[sc.sfx] || SFX_FILES.whoosh;
         return (
           <Sequence key={sc.id} from={from} durationInFrames={dur}>
-            <SceneVisualLayer scene={sc} accent={scAccent} />
+            <VectorSceneStage scene={sc} accent={scAccent} />
             <Audio src={staticFile(sfxPath)} volume={0.34} />
           </Sequence>
         );
@@ -240,12 +656,12 @@ export const BektiAutoReels: React.FC = () => {
       <div
         style={{
           position: "absolute",
-          top: 52,
+          top: 50,
           left: 44,
           right: 44,
           padding: "18px 24px 20px 24px",
           borderRadius: 24,
-          background: "rgba(6, 12, 22, 0.72)",
+          background: "rgba(6, 12, 24, 0.76)",
           border: "1px solid rgba(255,255,255,0.16)",
           backdropFilter: "blur(16px)",
           boxShadow: "0 12px 32px rgba(0,0,0,0.45)",
@@ -342,7 +758,7 @@ export const BektiAutoReels: React.FC = () => {
         </div>
       </div>
 
-      {/* 2. CALLOUT HEADLINE & ANGKA STAT MINIMALIS */}
+      {/* 2. CALLOUT BADGE & HEADLINE ATAS */}
       {activeScene && (
         <div
           style={{
@@ -353,7 +769,7 @@ export const BektiAutoReels: React.FC = () => {
             display: "flex",
             flexDirection: "column",
             alignItems: "center",
-            transform: `translateY(${interpolate(hudSpring, [0, 1], [-26, 0])}px)`,
+            transform: `translateY(${interpolate(hudSpring, [0, 1], [-24, 0])}px)`,
             opacity: hudSpring,
           }}
         >
@@ -380,53 +796,12 @@ export const BektiAutoReels: React.FC = () => {
               textAlign: "center",
               lineHeight: 1.15,
               color: "#FFFFFF",
-              textShadow: "0 6px 24px rgba(0,0,0,0.92)",
+              textShadow: "0 6px 24px rgba(0,0,0,0.85)",
               maxWidth: 940,
             }}
           >
             {activeScene.headline}
           </div>
-
-          {activeScene.metric_value ? (
-            <div
-              style={{
-                marginTop: 22,
-                padding: "16px 34px",
-                borderRadius: 24,
-                background: "rgba(6, 14, 24, 0.76)",
-                border: `2px solid ${accent.main}`,
-                backdropFilter: "blur(16px)",
-                boxShadow: `0 16px 40px rgba(0,0,0,0.55), 0 0 28px ${accent.glow}`,
-                display: "flex",
-                flexDirection: "column",
-                alignItems: "center",
-              }}
-            >
-              <div
-                style={{
-                  fontSize: 66,
-                  fontWeight: 900,
-                  color: "#FACC15",
-                  lineHeight: 1.0,
-                }}
-              >
-                {activeScene.metric_value}
-              </div>
-              {activeScene.metric_label ? (
-                <div
-                  style={{
-                    marginTop: 6,
-                    fontSize: 22,
-                    fontWeight: 700,
-                    color: accent.soft,
-                    letterSpacing: 1.2,
-                  }}
-                >
-                  {activeScene.metric_label}
-                </div>
-              ) : null}
-            </div>
-          ) : null}
         </div>
       )}
 
@@ -435,7 +810,7 @@ export const BektiAutoReels: React.FC = () => {
         <div
           style={{
             position: "absolute",
-            bottom: 295,
+            bottom: 290,
             left: 0,
             right: 0,
             display: "flex",
@@ -448,7 +823,7 @@ export const BektiAutoReels: React.FC = () => {
           <Img
             src={staticFile(`poses/${activeScene.pose}.png`)}
             style={{
-              height: 620,
+              height: 540,
               objectFit: "contain",
               filter: "drop-shadow(0 20px 36px rgba(0,0,0,0.85))",
             }}
@@ -460,9 +835,13 @@ export const BektiAutoReels: React.FC = () => {
         <div
           style={{
             position: "absolute",
-            bottom: 300,
-            left: 28,
-            transform: `translateX(${interpolate(pipSpring, [0, 1], [-100, 0])}px) scale(${interpolate(pipSpring, [0, 1], [0.9, 1])})`,
+            bottom: 295,
+            left: 26,
+            transform: `translateX(${interpolate(pipSpring, [0, 1], [-100, 0])}px) scale(${interpolate(
+              pipSpring,
+              [0, 1],
+              [0.9, 1]
+            )})`,
             opacity: pipSpring,
             pointerEvents: "none",
           }}
@@ -470,7 +849,7 @@ export const BektiAutoReels: React.FC = () => {
           <Img
             src={staticFile(`poses/${activeScene.pose}.png`)}
             style={{
-              height: 330,
+              height: 310,
               objectFit: "contain",
               filter: "drop-shadow(0 14px 26px rgba(0,0,0,0.88))",
             }}
@@ -483,7 +862,7 @@ export const BektiAutoReels: React.FC = () => {
         <div
           style={{
             position: "absolute",
-            bottom: 120,
+            bottom: 112,
             left: 44,
             right: 44,
             display: "flex",
@@ -494,7 +873,7 @@ export const BektiAutoReels: React.FC = () => {
             style={{
               padding: "20px 30px",
               borderRadius: 24,
-              background: "rgba(4, 8, 15, 0.84)",
+              background: "rgba(4, 8, 15, 0.86)",
               border: "1.5px solid rgba(255,255,255,0.16)",
               boxShadow: "0 16px 42px rgba(0,0,0,0.72)",
               maxWidth: 960,
