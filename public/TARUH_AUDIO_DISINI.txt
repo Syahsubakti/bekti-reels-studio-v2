@@ -1,0 +1,5 @@
+CARA PRODUKSI EPISODE BARU (CUKUP 1 FILE!):
+1. Unggah file rekaman narasi (.mp3) dari ElevenLabs ke dalam folder public/ ini.
+   (Nama file bebas asal berakhiran .mp3 — sistem otomatis menyalinnya ke audio.mp3!)
+2. Masuk ke tab Actions di GitHub -> klik 'Render Bekti Reels Auto v2 (Opsi C Hybrid)' -> klik 'Run workflow'.
+3. Tunggu 3-5 menit -> unduh video MP4 jadi di menu Artifacts!
