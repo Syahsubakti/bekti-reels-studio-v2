@@ -1,31 +1,19 @@
-import io
 import json
 import os
 import re
 import time
-import urllib.parse
+import xml.etree.ElementTree as ET
 from typing import Any, Dict, List, Optional, Tuple
 
-import requests
 from faster_whisper import WhisperModel
-from PIL import Image
 
 AUDIO_PATH = "public/audio.mp3"
-GEN_DIR = "public/generated"
 TIMELINE_OUT = "src/data/timeline.json"
 
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
-PEXELS_API_KEY = os.environ.get("PEXELS_API_KEY", "").strip()
 SERIES_TITLE = os.environ.get("SERIES_TITLE", "MITOS VS FAKTA").strip() or "MITOS VS FAKTA"
 WHISPER_MODEL_NAME = os.environ.get("WHISPER_MODEL", "small").strip() or "small"
 VIDEO_FPS = int(os.environ.get("VIDEO_FPS", "30") or "30")
-
-HEADERS_WEB = {
-    "User-Agent": "BektiReelsStudio/2.1 (Educational Science Video Pipeline; GitHub Actions)"
-}
-
-# Penanda global agar tidak mengulang panggilan jika kuota gambar Gemini habis (429)
-GEMINI_IMAGE_DISABLED = False
 
 
 # ---------------------------------------------------------------------------
@@ -121,7 +109,7 @@ def build_caption_chunks(words: List[Dict[str, Any]], max_words: int = 5) -> Lis
 
 
 # ---------------------------------------------------------------------------
-# 3. SUTRADARA AI (GEMINI MODEL TERBARU + DETEKSI OTOMATIS)
+# 3. DETEKSI MODEL GEMINI TEKS TERBARU
 # ---------------------------------------------------------------------------
 def extract_json_object(raw_text: str) -> Dict[str, Any]:
     text = raw_text.strip()
@@ -148,9 +136,11 @@ def discover_text_models(client: Any) -> List[str]:
         for m in client.models.list():
             name = getattr(m, "name", "") or ""
             short = name.replace("models/", "")
-            methods = getattr(m, "supported_actions", None) or getattr(
-                m, "supported_generation_methods", None
-            ) or []
+            methods = (
+                getattr(m, "supported_actions", None)
+                or getattr(m, "supported_generation_methods", None)
+                or []
+            )
             if "gemini" in short and "flash" in short and "image" not in short and "tts" not in short:
                 if not methods or any("generateContent" in str(x) for x in methods):
                     if short not in priority and short not in discovered:
@@ -160,107 +150,273 @@ def discover_text_models(client: Any) -> List[str]:
     return priority + discovered[:4]
 
 
+# ---------------------------------------------------------------------------
+# 4. SUTRADARA AI (STORYBOARD + TATA LETAK INFOGRAFIS + ARAHAN VEKTOR 2D)
+# ---------------------------------------------------------------------------
 def direct_with_gemini(
-    duration: float, segments: List[Dict[str, Any]]
-) -> Optional[Dict[str, Any]]:
-    if not GEMINI_API_KEY:
-        print("[2/4] GEMINI_API_KEY belum dipasang -> memakai Sutradara Cadangan otomatis.")
-        return None
-
-    try:
-        from google import genai
-        from google.genai import types
-    except Exception as exc:
-        print(f"[2/4] Gagal memuat SDK google-genai: {exc}")
-        return None
-
-    client = genai.Client(api_key=GEMINI_API_KEY)
+    client: Any, models_to_try: List[str], duration: float, segments: List[Dict[str, Any]]
+) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
     transcript_lines = "\n".join(
         [f"[{s['start']:.2f}s - {s['end']:.2f}s] {s['text']}" for s in segments]
     )
 
-    prompt = f"""Bertindaklah sebagai sutradara video dokumenter sains vertikal (9:16 Facebook Reels) bergaya modern futuristik.
-Tugas utama adalah membaca transkrip narasi berdurasi {duration:.2f} detik di bawah ini, lalu merancang storyboard JSON yang SINKRON 100% dengan waktu ucapannya.
+    prompt = f"""Bertindaklah sebagai sutradara motion graphics edukasi sains 2D modern (gaya Kurzgesagt / animasi vektor 2D datar yang bersih, cerah, dan ekspresif untuk Facebook Reels 9:16).
+Baca transkrip narasi berdurasi {duration:.2f} detik di bawah ini, lalu rancang storyboard JSON yang SINKRON 100% dengan waktu ucapannya.
 
 TRANSKRIP BERWAKTU:
 {transcript_lines}
 
 ATURAN KETAT STORYBOARD:
-1. Pecah video menjadi 6 sampai 9 adegan (`scenes`) yang saling menyambung rapat dari `start: 0.0` hingga `end: {duration:.2f}` tanpa celah waktu kosong.
-2. `progress_steps`: buat tepat 5 label tahapan sangat singkat (1-2 kata HURUF BESAR, maks 10 karakter) untuk bilah progres atas layar, misal: ["MITOS", "ANALOGI", "SUHU 37°C", "GULA", "SOLUSI"].
-3. Setiap adegan wajib memilih `media_type`:
-   - `"video"` untuk adegan nyata keseharian (misal: menuang air es, es teh manis, orang makan, gelas embun, gula pasir).
-   - `"image"` untuk adegan sains/konsep/anatomi/ilustrasi realistis (misal: visual 3D medis lambung 37°C, enzim memecah lemak, kuah bakso dingin dengan lemak putih).
-4. `pexels_query`: 2-3 kata kunci bahasa Inggris yang jelas dan umum untuk pencarian foto/video nyata (contoh: "iced water glass", "iced tea sugar", "meatball soup bowl").
-5. `image_prompt`: prompt bahasa Inggris detail, fotorealistis sinematik vertikal 9:16, pencahayaan dramatis dokumenter sains 8K, TANPA TEKS atau tulisan apa pun di dalam gambar.
-6. `character_mode` untuk karakter host 2D:
-   - Adegan pertama (pembuka) dan terakhir (penutup CTA) gunakan `"pip"` atau `"hero"`.
-   - Adegan tengah gunakan `"hidden"` saat visual utama butuh fokus penuh, dan gunakan `"pip"` (pojok kiri bawah) HANYA pada 2-3 momen reaksi kuat (tertawa, terkejut, rahasia).
-7. `pose` (angka 1 sampai 9):
-   1=Menyapa, 2=Terkejut, 3=Bingung, 4=Berpikir, 5=Acung Jempol, 6=Rahasia/Berbisik, 7=Tertawa, 8=Menegaskan, 9=Salam Penutup.
-8. `sfx`: pilih satu: `"boom"`, `"whoosh"`, `"tick"`, `"ding"`, `"warning"`, `"pop"`.
-9. `accent`: pilih satu: `"amber"`, `"cyan"`, `"emerald"`, `"crimson"`, `"gold"`.
-10. `camera_motion`: pilih satu: `"zoom_in"`, `"zoom_out"`, `"pan_left"`, `"pan_right"`.
-11. `headline`: judul sangat singkat (2-5 kata HURUF BESAR) yang merangkum inti adegan (JANGAN memotong kalimat mentah).
-12. `metric_value`: angka/fakta singkat mencolok jika relevan (misal `"37°C"`, `"0 KKAL"`), atau `""` jika tidak ada angka.
-13. `metric_label`: penjelasan 1-3 kata di bawah angka metric, atau `""`.
+1. Pecah video menjadi 7 sampai 10 adegan (`scenes`) dengan ritme cepat (masing-masing idealnya 6–11 detik, jangan ada adegan lebih dari 13 detik) yang menyambung rapat dari `start: 0.0` sampai `end: {duration:.2f}`.
+2. `progress_steps`: tepat 5 label tahapan sangat singkat (1-2 kata HURUF BESAR, maks 10 karakter), misal: ["MITOS", "ANALOGI", "SUHU 37°C", "GULA", "SOLUSI"].
+3. Pilih variasi `layout` untuk setiap adegan agar video terasa hidup dan tidak monoton:
+   - `"vector_stage"`: Panggung animasi ilustrasi vektor 2D besar di tengah layar + optional kartu metric.
+   - `"compare_split"`: Kartu perbandingan 2 sisi (VS), wajib mengisi `compare_left` (misal `"MITOS: 0°C BEKU"`) dan `compare_right` (misal `"FAKTA: 37°C CAIR"`).
+   - `"gauge_meter"`: Meteran sains/suhu/kalori yang terisi otomatis, wajib mengisi `meter_label`, `meter_value` (misal `"37°C"`), dan `meter_percent` (angka 0 sampai 100).
+   - `"checklist_steps"`: Daftar 2-3 poin fakta singkat yang muncul berurutan, wajib mengisi `points` (array 2-3 string singkat maks 30 karakter).
+4. `vector_brief`: deskripsi detail dalam bahasa Inggris tentang OBJEK 2D VEKTOR yang harus digambar untuk adegan ini (jelaskan objek utama, warna kontras cerah, detail lucu/ilmiah, dan elemen gerak kecil seperti gelembung, uap, partikel, panah, atau percikan).
+5. `motion_style`: pilih gerakan utama ilustrasi vektor: `"float"`, `"pulse"`, `"sway"`, `"bounce"`, `"orbit"`.
+6. `character_mode` untuk karakter host 2D PNG transparan:
+   - Adegan 1 (pembuka) dan adegan terakhir (penutup): gunakan `"pip"`.
+   - Adegan tengah: sebagian besar `"hidden"` agar animasi vektor & infografis menjadi pusat perhatian, dan munculkan `"pip"` di 2-3 momen reaksi kuat.
+7. `pose` (1-9): 1=Menyapa, 2=Terkejut, 3=Bingung, 4=Berpikir, 5=Acung Jempol, 6=Rahasia, 7=Tertawa, 8=Menegaskan, 9=Salam Penutup.
+8. `sfx`: `"boom"`, `"whoosh"`, `"tick"`, `"ding"`, `"warning"`, `"pop"`.
+9. `accent`: `"amber"`, `"cyan"`, `"emerald"`, `"crimson"`, `"gold"`.
+10. `headline`: 2-5 kata HURUF BESAR yang padat dan menggigit (bukan potongan kalimat mentah).
 
 KELUARKAN HANYA JSON VALID dengan struktur persis berikut:
 {{
-  "topic_title": "Judul Topik Singkat",
-  "progress_steps": ["STEP 1", "STEP 2", "STEP 3", "STEP 4", "STEP 5"],
+  "topic_title": "AIR ES & LEMAK PERUT",
+  "progress_steps": ["MITOS", "ANALOGI", "SUHU 37°C", "GULA", "SOLUSI"],
   "scenes": [
     {{
       "id": 1,
       "start": 0.0,
       "end": 8.0,
       "step_index": 0,
+      "layout": "vector_stage",
       "badge": "MITOS POPULER",
       "headline": "AIR ES BEKUKAN LEMAK?",
       "metric_value": "",
       "metric_label": "",
-      "accent": "amber",
-      "media_type": "video",
-      "pexels_query": "iced water glass",
-      "image_prompt": "Cinematic close-up photography of a frosted glass of crystal clear iced water on a dark slate table, dramatic studio rim lighting, photorealistic 8k science documentary, vertical 9:16, no text",
+      "compare_left": "",
+      "compare_right": "",
+      "meter_label": "",
+      "meter_value": "",
+      "meter_percent": 0,
+      "points": [],
+      "accent": "cyan",
+      "motion_style": "float",
+      "vector_brief": "A cute sleek flat-2D glass of crystal blue iced water with floating square ice cubes, shiny condensation droplets, cold snowflakes and sparkling mist rising around it",
       "sfx": "boom",
       "character_mode": "pip",
-      "pose": 1,
-      "camera_motion": "zoom_in"
+      "pose": 1
     }}
   ]
 }}
 """
 
-    models_to_try = discover_text_models(client)
+    from google.genai import types
+
     for model_name in models_to_try:
         try:
-            print(f"[2/4] Sutradara AI ({model_name}) sedang menyusun storyboard & visual...")
+            print(f"[2/4] Sutradara AI ({model_name}) sedang menyusun storyboard & tata letak 2D...")
             resp = client.models.generate_content(
                 model=model_name,
                 contents=prompt,
                 config=types.GenerateContentConfig(
-                    temperature=0.4,
+                    temperature=0.45,
                     response_mime_type="application/json",
                 ),
             )
             data = extract_json_object(resp.text or "")
             if isinstance(data.get("scenes"), list) and len(data["scenes"]) >= 2:
-                print(f"    -> Storyboard sukses ({model_name}): {len(data['scenes'])} adegan dirancang.")
-                return data
+                print(
+                    f"    -> Storyboard sukses ({model_name}): {len(data['scenes'])} adegan animasi vektor dirancang."
+                )
+                return data, model_name
         except Exception as exc:
-            print(f"    -> Model {model_name} gagal ({str(exc)[:180]}), mencoba cadangan...")
+            print(f"    -> Model {model_name} gagal ({str(exc)[:160]}), mencoba cadangan...")
 
-    return None
+    return None, None
 
 
+# ---------------------------------------------------------------------------
+# 5. SANITASI & VALIDASI KODE SVG 3 LAPIS (ANTI-CRASH & ANTI-KOSONG)
+# ---------------------------------------------------------------------------
+ACCENT_HEX = {
+    "amber": ("#F59E0B", "#FDE68A", "#78350F"),
+    "cyan": ("#38BDF8", "#BAE6FD", "#0C4A6E"),
+    "emerald": ("#10B981", "#A7F3D0", "#064E3B"),
+    "crimson": ("#F43F5E", "#FECDD3", "#881337"),
+    "gold": ("#FACC15", "#FEF08A", "#713F12"),
+}
+
+
+def fallback_svg_layers(accent: str, scene_id: int) -> Dict[str, str]:
+    main, soft, dark = ACCENT_HEX.get(accent, ACCENT_HEX["emerald"])
+    bg = (
+        f'<circle cx="400" cy="400" r="290" fill="{dark}" opacity="0.45"/>'
+        f'<circle cx="400" cy="400" r="220" fill="none" stroke="{main}" stroke-width="4" stroke-dasharray="18 14" opacity="0.6"/>'
+        f'<circle cx="400" cy="400" r="150" fill="{main}" opacity="0.14"/>'
+    )
+    hero = (
+        f'<g stroke="{soft}" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">'
+        f'<polygon points="400,190 570,295 570,505 400,610 230,505 230,295" fill="{dark}" stroke="{main}" stroke-width="10"/>'
+        f'<circle cx="400" cy="400" r="88" fill="{main}" stroke="#FFFFFF" stroke-width="6"/>'
+        f'<circle cx="400" cy="400" r="36" fill="{soft}" stroke="none"/>'
+        f'<line x1="400" y1="240" x2="400" y2="305"/>'
+        f'<line x1="400" y1="495" x2="400" y2="560"/>'
+        f'<line x1="270" y1="400" x2="310" y2="400"/>'
+        f'<line x1="490" y1="400" x2="530" y2="400"/>'
+        f"</g>"
+    )
+    fx = (
+        f'<circle cx="200" cy="240" r="14" fill="{soft}" opacity="0.9"/>'
+        f'<circle cx="615" cy="270" r="10" fill="{main}" opacity="0.9"/>'
+        f'<circle cx="590" cy="560" r="16" fill="{soft}" opacity="0.8"/>'
+        f'<circle cx="215" cy="540" r="11" fill="{main}" opacity="0.85"/>'
+        f'<path d="M560 190 L570 212 L592 222 L570 232 L560 254 L550 232 L528 222 L550 212 Z" fill="#FFFFFF" opacity="0.9"/>'
+    )
+    return {"bg": bg, "main": hero, "fx": fx}
+
+
+def sanitize_svg_fragment(raw: str, prefix: str) -> str:
+    if not raw or not raw.strip():
+        return ""
+    frag = raw.strip()
+    frag = re.sub(r"^```(?:xml|svg|html)?\s*", "", frag, flags=re.IGNORECASE)
+    frag = re.sub(r"\s*```$", "", frag)
+    frag = re.sub(r"<svg\b[^>]*>", "", frag, flags=re.IGNORECASE)
+    frag = re.sub(r"</svg>", "", frag, flags=re.IGNORECASE)
+    frag = re.sub(
+        r"<(script|style|foreignObject|image|iframe|animate\w*)\b[^>]*>.*?</\1>",
+        "",
+        frag,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    frag = re.sub(
+        r"<(script|style|foreignObject|image|iframe|animate\w*)\b[^>]*/?>",
+        "",
+        frag,
+        flags=re.IGNORECASE,
+    )
+    frag = re.sub(r'\son\w+\s*=\s*("[^"]*"|\'[^\']*\')', "", frag, flags=re.IGNORECASE)
+    frag = re.sub(r"<text\b[^>]*>.*?</text>", "", frag, flags=re.IGNORECASE | re.DOTALL)
+    frag = re.sub(r"&(?!amp;|lt;|gt;|quot;|apos;|#\d+;|#x[0-9a-fA-F]+;)", "&amp;", frag)
+    frag = re.sub(r'\bid="([^"]+)"', rf'id="{prefix}_\1"', frag)
+    frag = re.sub(r"\bid='([^']+)'", rf"id='{prefix}_\1'", frag)
+    frag = re.sub(r"url\(#([^)\"']+)\)", rf"url(#{prefix}_\1)", frag)
+    frag = re.sub(r'href="#([^"]+)"', rf'href="#{prefix}_\1"', frag)
+
+    wrapped = f'<svg xmlns="http://www.w3.org/2000/svg">{frag}</svg>'
+    try:
+        root = ET.fromstring(wrapped)
+    except Exception:
+        return ""
+
+    valid_shapes = {"path", "circle", "rect", "ellipse", "polygon", "polyline", "line"}
+    has_shape = any(elem.tag.split("}")[-1].lower() in valid_shapes for elem in root.iter())
+    if not has_shape:
+        return ""
+    return frag
+
+
+def parse_svg_layers(raw_text: str, scene_id: int, accent: str) -> Dict[str, str]:
+    fallback = fallback_svg_layers(accent, scene_id)
+    out = {}
+    for key, tag in (("bg", "LAYER_BG"), ("main", "LAYER_MAIN"), ("fx", "LAYER_FX")):
+        m = re.search(rf"<{tag}>(.*?)</{tag}>", raw_text, flags=re.DOTALL | re.IGNORECASE)
+        cleaned = sanitize_svg_fragment(m.group(1), f"s{scene_id}_{key}") if m else ""
+        out[key] = cleaned
+
+    if not out["main"]:
+        return fallback
+    if not out["bg"]:
+        out["bg"] = fallback["bg"]
+    if not out["fx"]:
+        out["fx"] = fallback["fx"]
+    return out
+
+
+# ---------------------------------------------------------------------------
+# 6. ILUSTRATOR VEKTOR 2D AI PER ADEGAN (KURZGESAGT / FLAT VECTOR STYLE)
+# ---------------------------------------------------------------------------
+def generate_scene_svg_layers(
+    client: Any, models_to_try: List[str], scene: Dict[str, Any]
+) -> Dict[str, str]:
+    sid = scene["id"]
+    accent = scene["accent"]
+    main_hex, soft_hex, dark_hex = ACCENT_HEX.get(accent, ACCENT_HEX["emerald"])
+
+    prompt = f"""You are a master 2D flat-vector illustrator in the clean, vibrant, geometric Kurzgesagt / modern science-explainer style.
+Draw a rich, unmistakable, layered 2D vector illustration for a vertical science video scene.
+
+SCENE CONTEXT:
+- Headline: {scene["headline"]}
+- Badge: {scene["badge"]}
+- Visual Brief: {scene["vector_brief"]}
+- Primary Accent Palette: main={main_hex}, soft={soft_hex}, dark={dark_hex} (combine freely with vivid warm whites, deep navy #0F172A, coral, sky blue, golden yellow, mint green).
+
+STRICT CANVAS & DRAWING RULES:
+1. Coordinate space is ALWAYS a square viewBox="0 0 800 800". Center the hero subject cleanly around (400, 400) inside x:110..690, y:110..690 so nothing gets clipped.
+2. Output ONLY pure SVG elements (`<defs>`, `<linearGradient>`, `<radialGradient>`, `<g>`, `<path>`, `<circle>`, `<ellipse>`, `<rect>`, `<polygon>`, `<line>`) split into EXACTLY three XML blocks:
+   - `<LAYER_BG>...</LAYER_BG>`: Soft atmospheric backdrop halo, subtle geometric rings, stylized clouds/floor/glow behind the subject (NO solid opaque full-canvas rectangle!).
+   - `<LAYER_MAIN>...</LAYER_MAIN>`: The detailed, charming, multi-part hero 2D vector object (use 12–28 crisp layered shapes with clean shading, highlights, rounded strokes, and depth so viewers immediately recognize what it is!).
+   - `<LAYER_FX>...</LAYER_FX>`: Floating dynamic accents around the subject (bubbles, steam curves, sparkles, droplets, arrows, tiny stars, heat waves, or floating particles) that will animate independently.
+3. NEVER include `<svg>`, `</svg>`, `<text>`, `<style>`, `<script>`, `<image>`, or `<animate>`. Zero text inside the illustration!
+4. Ensure 100% valid XML syntax (close every tag cleanly, use double quotes on all attributes).
+
+Return ONLY these three blocks:
+<LAYER_BG>
+...
+</LAYER_BG>
+<LAYER_MAIN>
+...
+</LAYER_MAIN>
+<LAYER_FX>
+...
+</LAYER_FX>
+"""
+
+    from google.genai import types
+
+    for model_name in models_to_try[:2]:
+        try:
+            resp = client.models.generate_content(
+                model=model_name,
+                contents=prompt,
+                config=types.GenerateContentConfig(
+                    temperature=0.6,
+                    max_output_tokens=4096,
+                ),
+            )
+            raw = resp.text or ""
+            layers = parse_svg_layers(raw, sid, accent)
+            if layers["main"] != fallback_svg_layers(accent, sid)["main"]:
+                print(f"    -> [Vektor 2D AI] Adegan {sid} ({scene['headline'][:28]}): 3 lapis SVG siap!")
+                return layers
+            print(f"    -> [Vektor 2D retry] Adegan {sid} format XML kurang rapi di {model_name}, mencoba cadangan...")
+        except Exception as exc:
+            msg = str(exc)
+            print(f"    -> [Vektor 2D skip] Adegan {sid} ({model_name}): {msg[:120]}")
+            if "429" in msg:
+                time.sleep(4.0)
+
+    print(f"    -> [Vektor Geometris Cadangan] Adegan {sid} memakai vektor bawaan.")
+    return fallback_svg_layers(accent, sid)
+
+
+# ---------------------------------------------------------------------------
+# 7. NORMALISASI & FALLBACK STORYBOARD
+# ---------------------------------------------------------------------------
 def build_fallback_plan(duration: float, segments: List[Dict[str, Any]]) -> Dict[str, Any]:
     print("[2/4] Menyusun storyboard otomatis dari segmen Whisper...")
-    target_scenes = min(8, max(4, len(segments)))
+    target_scenes = min(8, max(5, len(segments)))
     step_dur = duration / target_scenes
-    accents = ["amber", "cyan", "emerald", "crimson", "emerald", "gold"]
-    sfx_list = ["boom", "whoosh", "ding", "warning", "tick", "ding"]
-    motions = ["zoom_in", "pan_left", "zoom_out", "pan_right"]
+    accents = ["amber", "cyan", "emerald", "crimson", "gold"]
+    sfx_list = ["boom", "whoosh", "ding", "warning", "tick", "pop"]
+    motions = ["float", "pulse", "sway", "bounce", "orbit"]
     poses = [1, 4, 7, 8, 6, 2, 5, 9]
 
     scenes = []
@@ -274,28 +430,29 @@ def build_fallback_plan(duration: float, segments: List[Dict[str, Any]]) -> Dict
                 matching_text = seg["text"]
                 break
         headline = " ".join(matching_text.split()[:4]).upper() or f"POIN {i + 1}"
-        char_mode = "pip" if i in (0, 2, target_scenes - 1) else "hidden"
         scenes.append(
             {
                 "id": i + 1,
                 "start": st,
                 "end": en,
                 "step_index": min(4, int((i / max(1, target_scenes - 1)) * 4)),
+                "layout": "vector_stage",
                 "badge": "FAKTA SAINS" if i > 0 else "MITOS VS FAKTA",
-                "headline": headline[:32],
+                "headline": headline[:36],
                 "metric_value": "",
                 "metric_label": "",
+                "compare_left": "",
+                "compare_right": "",
+                "meter_label": "",
+                "meter_value": "",
+                "meter_percent": 0,
+                "points": [],
                 "accent": accents[i % len(accents)],
-                "media_type": "video" if i % 2 == 0 else "image",
-                "pexels_query": "science laboratory macro",
-                "image_prompt": (
-                    "Cinematic dark scientific documentary visual, moody emerald and gold lighting, "
-                    "shallow depth of field, photorealistic 8k vertical 9:16, no text"
-                ),
+                "motion_style": motions[i % len(motions)],
+                "vector_brief": f"Clean flat 2D science explainer icon representing: {matching_text[:120]}",
                 "sfx": sfx_list[i % len(sfx_list)],
-                "character_mode": char_mode,
+                "character_mode": "pip" if i in (0, 2, target_scenes - 1) else "hidden",
                 "pose": poses[i % len(poses)],
-                "camera_motion": motions[i % len(motions)],
             }
         )
 
@@ -311,7 +468,8 @@ def normalize_scenes(plan: Dict[str, Any], duration: float) -> Dict[str, Any]:
     valid_accents = {"amber", "cyan", "emerald", "crimson", "gold"}
     valid_sfx = {"boom", "whoosh", "tick", "ding", "warning", "pop"}
     valid_modes = {"hero", "pip", "hidden"}
-    valid_motions = {"zoom_in", "zoom_out", "pan_left", "pan_right"}
+    valid_layouts = {"vector_stage", "compare_split", "gauge_meter", "checklist_steps"}
+    valid_motions = {"float", "pulse", "sway", "bounce", "orbit"}
 
     cleaned = []
     for idx, sc in enumerate(raw_scenes):
@@ -320,36 +478,52 @@ def normalize_scenes(plan: Dict[str, Any], duration: float) -> Dict[str, Any]:
         if en <= st:
             en = min(duration, st + 3.0)
         pose_num = max(1, min(9, int(sc.get("pose", 1) or 1)))
+        layout = sc.get("layout") if sc.get("layout") in valid_layouts else "vector_stage"
+        pts = sc.get("points") if isinstance(sc.get("points"), list) else []
+        pts = [str(p).strip()[:38] for p in pts if str(p).strip()][:3]
+        if layout == "checklist_steps" and len(pts) < 2:
+            layout = "vector_stage"
+        comp_l = str(sc.get("compare_left", "") or "").strip().upper()[:30]
+        comp_r = str(sc.get("compare_right", "") or "").strip().upper()[:30]
+        if layout == "compare_split" and (not comp_l or not comp_r):
+            layout = "vector_stage"
+        meter_val = str(sc.get("meter_value", "") or "").strip().upper()[:14]
+        meter_pct = max(0, min(100, int(sc.get("meter_percent", 0) or 0)))
+        if layout == "gauge_meter" and not meter_val:
+            layout = "vector_stage"
+
         cleaned.append(
             {
                 "id": idx + 1,
                 "start": round(st, 3),
                 "end": round(en, 3),
                 "step_index": max(0, min(4, int(sc.get("step_index", 0) or 0))),
+                "layout": layout,
                 "badge": str(sc.get("badge", "SAINS")).upper()[:24],
                 "headline": str(sc.get("headline", "")).upper()[:42],
-                "metric_value": str(sc.get("metric_value", "")).upper()[:14],
-                "metric_label": str(sc.get("metric_label", "")).upper()[:26],
+                "metric_value": str(sc.get("metric_value", "") or "").upper()[:14],
+                "metric_label": str(sc.get("metric_label", "") or "").upper()[:26],
+                "compare_left": comp_l,
+                "compare_right": comp_r,
+                "meter_label": str(sc.get("meter_label", "") or "").upper()[:26],
+                "meter_value": meter_val,
+                "meter_percent": meter_pct,
+                "points": pts,
                 "accent": sc.get("accent") if sc.get("accent") in valid_accents else "emerald",
-                "media_type": "video" if sc.get("media_type") == "video" else "image",
-                "pexels_query": str(sc.get("pexels_query", "science macro dark")).strip(),
-                "image_prompt": str(
-                    sc.get(
-                        "image_prompt",
-                        "Photorealistic cinematic science documentary background, dark studio lighting, vertical 9:16, no text",
-                    )
+                "motion_style": sc.get("motion_style")
+                if sc.get("motion_style") in valid_motions
+                else "float",
+                "vector_brief": str(
+                    sc.get("vector_brief", "Vibrant flat 2D science icon with glowing particles")
                 ).strip(),
                 "sfx": sc.get("sfx") if sc.get("sfx") in valid_sfx else "whoosh",
                 "character_mode": sc.get("character_mode")
                 if sc.get("character_mode") in valid_modes
                 else "hidden",
                 "pose": pose_num,
-                "camera_motion": sc.get("camera_motion")
-                if sc.get("camera_motion") in valid_motions
-                else "zoom_in",
-                "asset_path": "",
-                "asset_kind": "none",
-                "media_duration": 0.0,
+                "svg_bg": "",
+                "svg_main": "",
+                "svg_fx": "",
             }
         )
 
@@ -377,243 +551,6 @@ def normalize_scenes(plan: Dict[str, Any], duration: float) -> Dict[str, Any]:
     }
 
 
-# ---------------------------------------------------------------------------
-# 4. PENGAMBIL ASET VISUAL MULTI-LAPIS (ANTI-LIMIT & ANTI-KOSONG)
-# ---------------------------------------------------------------------------
-def save_validated_image(raw_bytes: bytes, scene_id: int) -> Optional[str]:
-    try:
-        img = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
-        w, h = img.size
-        if w < 300 or h < 300:
-            return None
-        out_name = f"scene_{scene_id}.jpg"
-        out_path = os.path.join(GEN_DIR, out_name)
-        img.save(out_path, "JPEG", quality=92)
-        return f"generated/{out_name}"
-    except Exception:
-        return None
-
-
-def fetch_pexels_video(query: str, scene_id: int, used_ids: set) -> Optional[Tuple[str, float]]:
-    if not PEXELS_API_KEY:
-        return None
-    url = "https://api.pexels.com/videos/search"
-    headers = {"Authorization": PEXELS_API_KEY}
-    params = {"query": query, "orientation": "portrait", "per_page": 8, "size": "medium"}
-    try:
-        r = requests.get(url, headers=headers, params=params, timeout=25)
-        r.raise_for_status()
-        videos = r.json().get("videos", [])
-        if not videos:
-            params.pop("orientation", None)
-            r = requests.get(url, headers=headers, params=params, timeout=25)
-            r.raise_for_status()
-            videos = r.json().get("videos", [])
-        chosen = next((v for v in videos if v.get("id") not in used_ids), videos[0] if videos else None)
-        if not chosen:
-            return None
-        used_ids.add(chosen.get("id"))
-        mp4_files = [f for f in chosen.get("video_files", []) if f.get("file_type") == "video/mp4" and f.get("link")]
-        mp4_files.sort(key=lambda f: abs((f.get("width") or 720) - 900))
-        if not mp4_files:
-            return None
-        out_name = f"scene_{scene_id}.mp4"
-        out_path = os.path.join(GEN_DIR, out_name)
-        with requests.get(mp4_files[0]["link"], stream=True, timeout=60) as dl:
-            dl.raise_for_status()
-            with open(out_path, "wb") as f:
-                for chunk in dl.iter_content(chunk_size=131072):
-                    if chunk:
-                        f.write(chunk)
-        vid_dur = float(chosen.get("duration") or 6.0)
-        print(f"    -> [Pexels HD] Adegan {scene_id}: '{query}' -> {out_name}")
-        return f"generated/{out_name}", vid_dur
-    except Exception as exc:
-        print(f"    -> [Pexels skip] Adegan {scene_id}: {str(exc)[:100]}")
-        return None
-
-
-def generate_gemini_native_image(prompt: str, scene_id: int) -> Optional[str]:
-    global GEMINI_IMAGE_DISABLED
-    if not GEMINI_API_KEY or GEMINI_IMAGE_DISABLED:
-        return None
-    try:
-        from google import genai
-        from google.genai import types
-    except Exception:
-        return None
-
-    client = genai.Client(api_key=GEMINI_API_KEY)
-    native_models = ["gemini-2.5-flash-image"]
-    for m in native_models:
-        try:
-            res = client.models.generate_content(
-                model=m,
-                contents=f"Generate a vertical 9:16 photorealistic image with zero text: {prompt}",
-                config=types.GenerateContentConfig(response_modalities=["IMAGE", "TEXT"]),
-            )
-            for cand in res.candidates or []:
-                for part in cand.content.parts or []:
-                    inline = getattr(part, "inline_data", None)
-                    if inline and getattr(inline, "data", None):
-                        rel = save_validated_image(inline.data, scene_id)
-                        if rel:
-                            print(f"    -> [Gemini Image] Adegan {scene_id} -> {rel}")
-                            return rel
-        except Exception as exc:
-            msg = str(exc)
-            print(f"    -> [Gemini Image skip] Adegan {scene_id}: {msg[:110]}")
-            if "429" in msg or "RESOURCE_EXHAUSTED" in msg:
-                print("    -> Kuota gambar Gemini gratis sedang terbatas -> otomatis beralih ke generator AI & foto HD gratis.")
-                GEMINI_IMAGE_DISABLED = True
-                return None
-    return None
-
-
-def generate_pollinations_image(prompt: str, scene_id: int) -> Optional[str]:
-    clean_prompt = f"{prompt}, ultra realistic photography, cinematic lighting, vertical 9:16, no text, no watermark"
-    encoded = urllib.parse.quote(clean_prompt[:420], safe="")
-    seed = 1000 + scene_id * 73
-    urls = [
-        f"https://image.pollinations.ai/prompt/{encoded}?width=768&height=1344&nologo=true&seed={seed}&model=flux",
-        f"https://image.pollinations.ai/prompt/{encoded}?width=768&height=1344&nologo=true&seed={seed}",
-    ]
-    for url in urls:
-        try:
-            r = requests.get(url, headers=HEADERS_WEB, timeout=55)
-            ctype = (r.headers.get("Content-Type") or "").lower()
-            if r.status_code == 200 and "image" in ctype and len(r.content) > 15000:
-                rel = save_validated_image(r.content, scene_id)
-                if rel:
-                    print(f"    -> [AI Visual Realistis] Adegan {scene_id} -> {rel}")
-                    return rel
-        except Exception as exc:
-            print(f"    -> [AI Visual retry] Adegan {scene_id}: {str(exc)[:90]}")
-        time.sleep(1.5)
-    return None
-
-
-def fetch_openverse_photo(query: str, scene_id: int, used_urls: set) -> Optional[str]:
-    url = "https://api.openverse.org/v1/images/"
-    for extra in ({"aspect_ratio": "tall"}, {}):
-        params = {"q": query, "page_size": 12, **extra}
-        try:
-            r = requests.get(url, headers=HEADERS_WEB, params=params, timeout=20)
-            if r.status_code != 200:
-                continue
-            results = r.json().get("results", [])
-            for item in results:
-                img_url = item.get("url")
-                w = int(item.get("width") or 0)
-                h = int(item.get("height") or 0)
-                if not img_url or img_url in used_urls:
-                    continue
-                if w and h and (w < 600 or h < 600):
-                    continue
-                try:
-                    dl = requests.get(img_url, headers=HEADERS_WEB, timeout=20)
-                    if dl.status_code == 200 and len(dl.content) > 20000:
-                        rel = save_validated_image(dl.content, scene_id)
-                        if rel:
-                            used_urls.add(img_url)
-                            print(f"    -> [Openverse Foto HD] Adegan {scene_id}: '{query}' -> {rel}")
-                            return rel
-                except Exception:
-                    continue
-        except Exception as exc:
-            print(f"    -> [Openverse skip] Adegan {scene_id}: {str(exc)[:90]}")
-    return None
-
-
-def fetch_wikimedia_photo(query: str, scene_id: int, used_urls: set) -> Optional[str]:
-    url = "https://commons.wikimedia.org/w/api.php"
-    params = {
-        "action": "query",
-        "generator": "search",
-        "gsrnamespace": 6,
-        "gsrsearch": query,
-        "gsrlimit": 10,
-        "prop": "imageinfo",
-        "iiprop": "url|size|mime",
-        "iiurlwidth": 1080,
-        "format": "json",
-    }
-    try:
-        r = requests.get(url, headers=HEADERS_WEB, params=params, timeout=20)
-        if r.status_code != 200:
-            return None
-        pages = (r.json().get("query") or {}).get("pages") or {}
-        for _, page in pages.items():
-            infos = page.get("imageinfo") or []
-            if not infos:
-                continue
-            info = infos[0]
-            mime = (info.get("mime") or "").lower()
-            if mime not in ("image/jpeg", "image/png", "image/webp"):
-                continue
-            img_url = info.get("thumburl") or info.get("url")
-            if not img_url or img_url in used_urls:
-                continue
-            try:
-                dl = requests.get(img_url, headers=HEADERS_WEB, timeout=20)
-                if dl.status_code == 200 and len(dl.content) > 20000:
-                    rel = save_validated_image(dl.content, scene_id)
-                    if rel:
-                        used_urls.add(img_url)
-                        print(f"    -> [Wikimedia Foto HD] Adegan {scene_id}: '{query}' -> {rel}")
-                        return rel
-            except Exception:
-                continue
-    except Exception as exc:
-        print(f"    -> [Wikimedia skip] Adegan {scene_id}: {str(exc)[:90]}")
-    return None
-
-
-def populate_hybrid_assets(timeline: Dict[str, Any]):
-    os.makedirs(GEN_DIR, exist_ok=True)
-    used_pexels = set()
-    used_photo_urls = set()
-    print("[3/4] Mengambil & menciptakan aset visual realistis Multi-Lapis...")
-    print(f"    -> Status Kunci: GEMINI={'AKTIF' if GEMINI_API_KEY else 'KOSONG'} | PEXELS={'AKTIF' if PEXELS_API_KEY else 'KOSONG'}")
-
-    for sc in timeline["scenes"]:
-        sid = sc["id"]
-        pref = sc["media_type"]
-        query = sc["pexels_query"]
-        prompt = sc["image_prompt"]
-
-        # Jalur 1: Video nyata HD dari Pexels (jika kunci tersedia)
-        if pref == "video" and PEXELS_API_KEY:
-            got = fetch_pexels_video(query, sid, used_pexels)
-            if got:
-                sc["asset_path"], sc["media_duration"] = got
-                sc["asset_kind"] = "video"
-                continue
-
-        # Jalur 2: Coba Gemini Native Image (otomatis nonaktif jika kena limit 429)
-        img_rel = generate_gemini_native_image(prompt, sid)
-
-        # Jalur 3: Generator Gambar AI Realistis Gratis (Pollinations Flux, tanpa API key)
-        if not img_rel:
-            img_rel = generate_pollinations_image(prompt, sid)
-
-        # Jalur 4: Foto Nyata HD Gratis (Openverse, tanpa API key)
-        if not img_rel:
-            img_rel = fetch_openverse_photo(query, sid, used_photo_urls)
-
-        # Jalur 5: Foto & Ilustrasi Sains Nyata Gratis (Wikimedia Commons, tanpa API key)
-        if not img_rel:
-            img_rel = fetch_wikimedia_photo(query, sid, used_photo_urls)
-
-        if img_rel:
-            sc["asset_path"] = img_rel
-            sc["asset_kind"] = "image"
-        else:
-            print(f"    -> [Latar Holografik Cadangan] Adegan {sid} memakai visual futuristik bawaan.")
-
-        time.sleep(0.5)
-
-
 def main():
     if not os.path.exists(AUDIO_PATH):
         raise FileNotFoundError(f"File {AUDIO_PATH} tidak ditemukan!")
@@ -621,20 +558,46 @@ def main():
     duration, segments, words = transcribe_audio(AUDIO_PATH)
     caption_chunks = build_caption_chunks(words, max_words=5)
 
-    plan = direct_with_gemini(duration, segments)
+    client = None
+    models_to_try: List[str] = []
+    if GEMINI_API_KEY:
+        try:
+            from google import genai
+            client = genai.Client(api_key=GEMINI_API_KEY)
+            models_to_try = discover_text_models(client)
+        except Exception as exc:
+            print(f"[!] Gagal inisialisasi Gemini SDK: {exc}")
+
+    plan = None
+    working_model = None
+    if client and models_to_try:
+        plan, working_model = direct_with_gemini(client, models_to_try, duration, segments)
+        if working_model and working_model in models_to_try:
+            models_to_try.remove(working_model)
+            models_to_try.insert(0, working_model)
+
     if not plan:
         plan = build_fallback_plan(duration, segments)
 
     timeline = normalize_scenes(plan, duration)
     timeline["captions"] = caption_chunks
 
-    populate_hybrid_assets(timeline)
+    print("[3/4] Ilustrator AI sedang menggambar animasi vektor SVG 2D (3 lapis per adegan)...")
+    for sc in timeline["scenes"]:
+        if client and models_to_try:
+            layers = generate_scene_svg_layers(client, models_to_try, sc)
+            time.sleep(1.2)
+        else:
+            layers = fallback_svg_layers(sc["accent"], sc["id"])
+        sc["svg_bg"] = layers["bg"]
+        sc["svg_main"] = layers["main"]
+        sc["svg_fx"] = layers["fx"]
 
     os.makedirs(os.path.dirname(TIMELINE_OUT), exist_ok=True)
     with open(TIMELINE_OUT, "w", encoding="utf-8") as f:
         json.dump(timeline, f, ensure_ascii=False, indent=2)
 
-    print(f"[4/4] Selesai! Timeline presisi tersimpan di {TIMELINE_OUT}.")
+    print(f"[4/4] Selesai! Timeline animasi vektor 2D murni tersimpan di {TIMELINE_OUT}.")
 
 
 if __name__ == "__main__":
