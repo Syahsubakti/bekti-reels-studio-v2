@@ -1,4 +1,4 @@
-name: Render Bekti Reels Auto v2 (Opsi C Hybrid)
+name: Render Bekti Reels Auto v4 (Simulator Sains + Visual QA)
 
 on:
   workflow_dispatch:
@@ -31,23 +31,19 @@ jobs:
       - name: 1. Ambil File Repositori
         uses: actions/checkout@v4
 
-      - name: 2. Cek & Normalisasi File Audio (Anti Salah Huruf Besar/Kecil)
+      - name: 2. Cek & Normalisasi File Audio
         run: |
           AUDIO_FOUND=$(find public -maxdepth 1 -iname "*.mp3" | head -n 1)
           if [ -z "$AUDIO_FOUND" ]; then
-            echo "============================================================"
             echo "ERROR: Belum ada file MP3 di dalam folder public/!"
-            echo "Unggah rekaman audio ElevenLabs (.mp3) ke folder public/."
-            echo "============================================================"
             exit 1
           fi
           if [ "$AUDIO_FOUND" != "public/audio.mp3" ]; then
-            echo "Menemukan $AUDIO_FOUND -> otomatis disalin ke public/audio.mp3"
             cp "$AUDIO_FOUND" public/audio.mp3
           fi
           ls -lh public/audio.mp3
 
-      - name: 3. Siapkan Python & Pustaka AI (Whisper + Gemini + Pexels)
+      - name: 3. Siapkan Python & Pustaka AI
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -59,10 +55,9 @@ jobs:
           python3 scripts/remove_bg.py
           python3 scripts/generate_sfx.py
 
-      - name: 5. Jalankan Pabrik AI (Whisper Sync + Sutradara + Aset Hybrid Pexels & Gemini)
+      - name: 5. Jalankan Pabrik AI (Whisper Sync + Simulator Proses + SVG Cadangan)
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
           SERIES_TITLE: ${{ inputs.series_title || 'MITOS VS FAKTA' }}
           WHISPER_MODEL: ${{ inputs.whisper_model || 'small' }}
           VIDEO_FPS: ${{ inputs.fps || '30' }}
@@ -76,13 +71,20 @@ jobs:
       - run: npm install
       - run: npx remotion browser ensure
 
-      - name: 7. Render Video Final 1080x1920 MP4
+      - name: 7. Visual QA Otomatis (Chrome Snapshot + Gemini Vision Auto-Repair)
+        continue-on-error: true
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python3 scripts/visual_qa.py
+
+      - name: 8. Render Video Final 1080x1920 MP4
         run: |
           mkdir -p out
           npm run render
 
-      - name: 8. Simpan Video MP4 Siap Unduh
+      - name: 9. Simpan Video MP4 Siap Unduh
         uses: actions/upload-artifact@v4
         with:
-          name: bekti-reels-v2-mp4
+          name: bekti-reels-v4-mp4
           path: out/bekti-reels.mp4
