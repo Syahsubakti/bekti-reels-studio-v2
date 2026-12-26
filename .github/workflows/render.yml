@@ -1,0 +1,88 @@
+name: Render Bekti Reels Auto v2 (Opsi C Hybrid)
+
+on:
+  workflow_dispatch:
+    inputs:
+      series_title:
+        description: "Label Seri di Pojok Atas (misal: MITOS VS FAKTA)"
+        required: false
+        default: "MITOS VS FAKTA"
+      whisper_model:
+        description: "Akurasi Whisper AI (base = cepat, small = akurat)"
+        required: false
+        default: "small"
+        type: choice
+        options:
+          - small
+          - base
+      fps:
+        description: "Frame rate video (30 = cepat & mulus, 60 = ekstra halus)"
+        required: false
+        default: "30"
+        type: choice
+        options:
+          - "30"
+          - "60"
+
+jobs:
+  auto-produce-video:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 1. Ambil File Repositori
+        uses: actions/checkout@v4
+
+      - name: 2. Cek & Normalisasi File Audio (Anti Salah Huruf Besar/Kecil)
+        run: |
+          AUDIO_FOUND=$(find public -maxdepth 1 -iname "*.mp3" | head -n 1)
+          if [ -z "$AUDIO_FOUND" ]; then
+            echo "============================================================"
+            echo "ERROR: Belum ada file MP3 di dalam folder public/!"
+            echo "Unggah rekaman audio ElevenLabs (.mp3) ke folder public/."
+            echo "============================================================"
+            exit 1
+          fi
+          if [ "$AUDIO_FOUND" != "public/audio.mp3" ]; then
+            echo "Menemukan $AUDIO_FOUND -> otomatis disalin ke public/audio.mp3"
+            cp "$AUDIO_FOUND" public/audio.mp3
+          fi
+          ls -lh public/audio.mp3
+
+      - name: 3. Siapkan Python & Pustaka AI (Whisper + Gemini + Pexels)
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: |
+          pip install --quiet faster-whisper google-genai requests pillow numpy
+
+      - name: 4. Bersihkan Latar Pose Baru & Bangkitkan Paket SFX/BGM
+        run: |
+          python3 scripts/remove_bg.py
+          python3 scripts/generate_sfx.py
+
+      - name: 5. Jalankan Pabrik AI (Whisper Sync + Sutradara + Aset Hybrid Pexels & Gemini)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          SERIES_TITLE: ${{ inputs.series_title || 'MITOS VS FAKTA' }}
+          WHISPER_MODEL: ${{ inputs.whisper_model || 'small' }}
+          VIDEO_FPS: ${{ inputs.fps || '30' }}
+        run: |
+          python3 scripts/auto_pipeline.py
+
+      - name: 6. Siapkan Node.js & Mesin Render Remotion
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - run: npm install
+      - run: npx remotion browser ensure
+
+      - name: 7. Render Video Final 1080x1920 MP4
+        run: |
+          mkdir -p out
+          npm run render
+
+      - name: 8. Simpan Video MP4 Siap Unduh
+        uses: actions/upload-artifact@v4
+        with:
+          name: bekti-reels-v2-mp4
+          path: out/bekti-reels.mp4
