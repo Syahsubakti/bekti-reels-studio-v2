@@ -13,6 +13,11 @@ import {
 } from "remotion";
 import timelineData from "./data/timeline.json";
 import { ScienceSimulator } from "./ScienceSimulators";
+import {
+  HeartJourneyWorld,
+  JourneyCaptionChunk,
+  isHeartAttackEpisode,
+} from "./HeartJourneyWorld";
 
 interface WordTiming {
   word: string;
@@ -241,14 +246,11 @@ const VectorSceneStage: React.FC<{
 
   return (
     <AbsoluteFill style={{ opacity: fadeIn }}>
-      {/* Latar atmosfer sains bersih (CPU-friendly) */}
       <AbsoluteFill
         style={{
           background: `radial-gradient(circle at 50% 45%, ${accent.glow} 0%, ${accent.bgTop} 38%, ${accent.bgMid} 74%, #030712 100%)`,
         }}
       />
-
-      {/* Grid titik halus statis (hemat beban CPU) */}
       <AbsoluteFill
         style={{
           backgroundImage: `radial-gradient(rgba(255,255,255,0.09) 1.5px, transparent 1.5px)`,
@@ -256,8 +258,6 @@ const VectorSceneStage: React.FC<{
           opacity: 0.5,
         }}
       />
-
-      {/* Partikel bokeh ringan tanpa box-shadow berat */}
       <AbsoluteFill style={{ pointerEvents: "none" }}>
         {AMBIENT_DOTS.map((d, idx) => {
           const dy = Math.sin(t * d.speed * 1.4 + d.phase) * 24;
@@ -281,7 +281,6 @@ const VectorSceneStage: React.FC<{
         })}
       </AbsoluteFill>
 
-      {/* MICRO-TAGS HORIZONTAL RAPI DI BAWAH HEADLINE */}
       {microTags.length > 0 && (
         <div
           style={{
@@ -333,7 +332,6 @@ const VectorSceneStage: React.FC<{
         </div>
       )}
 
-      {/* PANGGUNG UTAMA: SIMULATOR PROSES AKURAT ATAU CUSTOM SVG */}
       <div
         style={{
           position: "absolute",
@@ -347,13 +345,7 @@ const VectorSceneStage: React.FC<{
           transform: `translate(${stageEnterTx}px, ${stageEnterTy}px) scaleX(${stageEnterScaleX}) scale(${stageEnterScale})`,
         }}
       >
-        <div
-          style={{
-            position: "relative",
-            width: stageSize,
-            height: stageSize,
-          }}
-        >
+        <div style={{ position: "relative", width: stageSize, height: stageSize }}>
           {!isSimulator && (
             <>
               <div
@@ -442,7 +434,6 @@ const VectorSceneStage: React.FC<{
         </div>
       </div>
 
-      {/* WIDGET INFOGRAFIS TANPA BACKDROP BLUR (CEPAT DI CPU) */}
       {layout === "compare_split" && scene.compare_left && scene.compare_right ? (
         <div
           style={{
@@ -670,7 +661,6 @@ const VectorSceneStage: React.FC<{
         </div>
       ) : null}
 
-      {/* Kilatan transisi ringan (hanya aktif 6 frame awal) */}
       {flashOpacity > 0 ? (
         <AbsoluteFill
           style={{
@@ -684,7 +674,7 @@ const VectorSceneStage: React.FC<{
   );
 };
 
-export const BektiAutoReels: React.FC = () => {
+const StandardAutoReels: React.FC = () => {
   const frame = useCurrentFrame();
   const { fps, durationInFrames } = useVideoConfig();
   const nowSec = frame / fps;
@@ -749,7 +739,6 @@ export const BektiAutoReels: React.FC = () => {
       }}
     >
       <Audio src={staticFile("audio.mp3")} volume={1.0} />
-
       <Loop durationInFrames={Math.round(20 * fps)}>
         <Audio src={staticFile("sfx/bgm_ambient.wav")} volume={0.14} />
       </Loop>
@@ -767,7 +756,6 @@ export const BektiAutoReels: React.FC = () => {
         );
       })}
 
-      {/* 1. BILAH SKALA PROGRES KONTEKSTUAL ATAS */}
       <div
         style={{
           position: "absolute",
@@ -842,13 +830,7 @@ export const BektiAutoReels: React.FC = () => {
           />
         </div>
 
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            marginTop: 8,
-          }}
-        >
+        <div style={{ display: "flex", justifyContent: "space-between", marginTop: 8 }}>
           {steps.map((label, idx) => {
             const isActive = idx === (activeScene?.step_index ?? 0);
             const isPassed = idx < (activeScene?.step_index ?? 0);
@@ -870,7 +852,6 @@ export const BektiAutoReels: React.FC = () => {
         </div>
       </div>
 
-      {/* 2. CALLOUT BADGE & HEADLINE ATAS */}
       {activeScene && (
         <div
           style={{
@@ -920,7 +901,6 @@ export const BektiAutoReels: React.FC = () => {
         </div>
       )}
 
-      {/* 3. KARAKTER @bekti_2d PNG TRANSPARAN MURNI */}
       {activeScene && activeScene.character_mode === "hero" && (
         <div
           style={{
@@ -937,10 +917,7 @@ export const BektiAutoReels: React.FC = () => {
         >
           <Img
             src={staticFile(`poses/${activeScene.pose}.png`)}
-            style={{
-              height: 520,
-              objectFit: "contain",
-            }}
+            style={{ height: 520, objectFit: "contain" }}
           />
         </div>
       )}
@@ -962,15 +939,11 @@ export const BektiAutoReels: React.FC = () => {
         >
           <Img
             src={staticFile(`poses/${activeScene.pose}.png`)}
-            style={{
-              height: 300,
-              objectFit: "contain",
-            }}
+            style={{ height: 300, objectFit: "contain" }}
           />
         </div>
       )}
 
-      {/* 4. SUBTITLE KARAOKE CEPAT 3-4 KATA */}
       {activeCaption && (
         <div
           style={{
@@ -1030,4 +1003,28 @@ export const BektiAutoReels: React.FC = () => {
       )}
     </AbsoluteFill>
   );
+};
+
+// Router otomatis: Serangan Jantung -> Dunia Kamera 2.5D Mengalir | Topik lain -> 12 Simulator Turbo
+export const BektiAutoReels: React.FC = () => {
+  const scenes = ((timelineData.scenes || []) as unknown) as AutoScene[];
+  const captions = ((timelineData.captions || []) as unknown) as CaptionChunk[];
+  const useHeartJourney = isHeartAttackEpisode(
+    String(timelineData.topic_title || ""),
+    captions as JourneyCaptionChunk[],
+    scenes.map((s) => s.headline || "")
+  );
+
+  if (useHeartJourney) {
+    return (
+      <HeartJourneyWorld
+        series={String(timelineData.series || "FAKTA MEDIS")}
+        topicTitle={String(timelineData.topic_title || "SERANGAN JANTUNG")}
+        durationSeconds={Number(timelineData.duration_seconds || 55)}
+        captions={captions as JourneyCaptionChunk[]}
+      />
+    );
+  }
+
+  return <StandardAutoReels />;
 };
