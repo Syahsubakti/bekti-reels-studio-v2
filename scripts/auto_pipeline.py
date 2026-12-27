@@ -2,43 +2,71 @@ import json
 import os
 import re
 import time
-import xml.etree.ElementTree as ET
 from typing import Any, Dict, List, Optional, Tuple
 
 from faster_whisper import WhisperModel
 
 AUDIO_PATH = "public/audio.mp3"
+SCENES_IMAGE_DIR = "public/scenes"
 TIMELINE_OUT = "src/data/timeline.json"
 
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
-SERIES_TITLE = os.environ.get("SERIES_TITLE", "MITOS VS FAKTA").strip() or "MITOS VS FAKTA"
+SERIES_TITLE = os.environ.get("SERIES_TITLE", "FAKTA MEDIS").strip() or "FAKTA MEDIS"
 WHISPER_MODEL_NAME = os.environ.get("WHISPER_MODEL", "small").strip() or "small"
 VIDEO_FPS = int(os.environ.get("VIDEO_FPS", "30") or "30")
 
-VALID_SIMULATORS = {
-    "gallbladder_bile",
-    "stomach_thermal",
-    "bloodstream_glucose",
-    "kidney_filtration",
-    "insulin_gate",
-    "fat_soup_cooling",
-    "thermometer_compare",
-    "sugar_stack",
-    "water_zero_kcal",
-    "heart_coronary_flow",
-    "plaque_rupture_clot",
-    "heart_nerve_referred_pain",
-    "custom_svg",
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
+
+
+def natural_sort_key(filename: str) -> List[Any]:
+    return [int(c) if c.isdigit() else c.lower() for c in re.split(r"(\d+)", filename)]
+
+
+def scan_hybrid_scene_images(folder: str = SCENES_IMAGE_DIR) -> List[str]:
+    if not os.path.isdir(folder):
+        return []
+    files = []
+    for name in os.listdir(folder):
+        if name.startswith("."):
+            continue
+        if os.path.splitext(name)[1].lower() in IMAGE_EXTS:
+            files.append(name)
+    files.sort(key=natural_sort_key)
+    return [f"scenes/{name}" for name in files]
+
+
+TYPO_MAP = {
+    "kejala": "gejala",
+    "gejalah": "gejala",
+    "kolestrol": "kolesterol",
+    "koronel": "koroner",
+    "oksegen": "oksigen",
+    "oksijen": "oksigen",
+    "ulung": "ulu",
+    "-s": "es",
+    "-es": "es",
 }
 
 
 def clean_indonesian_token(token: str) -> str:
-    t = token.strip()
-    if t.lower() in ("-s", "-es"):
-        return "es"
-    if t.lower().startswith("-s") and len(t) <= 3 and t[-1] in ".,!?":
-        return "es" + t[2:]
-    return t
+    raw = token.strip()
+    if not raw:
+        return ""
+    m = re.match(r"^([^A-Za-z0-9-]*)([A-Za-z0-9-]+)([^A-Za-z0-9-]*)$", raw)
+    if not m:
+        return raw
+    pre, core, post = m.groups()
+    low = core.lower()
+    if low in TYPO_MAP:
+        fixed = TYPO_MAP[low]
+        if core[0].isupper():
+            fixed = fixed.capitalize()
+        return f"{pre}{fixed}{post}"
+    return raw
+
+
+def clean_indonesian_sentence(text: str) -> str:
+    return " ".join(clean_indonesian_token(w) for w in text.strip().split())
 
 
 def transcribe_audio(audio_path: str) -> Tuple[float, List[Dict[str, Any]], List[Dict[str, Any]]]:
@@ -48,20 +76,21 @@ def transcribe_audio(audio_path: str) -> Tuple[float, List[Dict[str, Any]], List
         audio_path,
         language="id",
         initial_prompt=(
-            "Edukasi sains dan biologi bahasa Indonesia. Serangan jantung, otot jantung, "
-            "arteri koroner, plak kolesterol, gumpalan darah, nyeri ulu hati, keringat dingin, "
-            "masuk angin, jalur saraf, asam lambung, oksigen, air es, lemak, empedu, enzim, ginjal, glukosa, insulin."
+            "Edukasi sains dan medis bahasa Indonesia yang jelas. Gejala, serangan jantung, "
+            "otot jantung, arteri koroner, plak kolesterol, gumpalan darah, nyeri ulu hati, "
+            "keringat dingin, masuk angin, jalur saraf, asam lambung, oksigen, air es, lemak, "
+            "empedu, enzim, ginjal, glukosa, insulin."
         ),
         word_timestamps=True,
         vad_filter=True,
-        vad_parameters={"min_silence_duration_ms": 300},
+        vad_parameters={"min_silence_duration_ms": 280},
     )
 
     segments: List[Dict[str, Any]] = []
     words: List[Dict[str, Any]] = []
 
     for seg in segments_gen:
-        seg_text = re.sub(r"(?i)(?<!\w)-s\b", "es", seg.text.strip())
+        seg_text = clean_indonesian_sentence(seg.text)
         if not seg_text:
             continue
         segments.append(
@@ -103,7 +132,7 @@ def build_caption_chunks(words: List[Dict[str, Any]], max_words: int = 4) -> Lis
         token = w["word"]
         ends_sentence = bool(re.search(r"[.!?,;:]$", token))
         next_gap = (words[idx + 1]["start"] - w["end"]) if idx + 1 < len(words) else 0.0
-        long_pause = next_gap > 0.40
+        long_pause = next_gap > 0.38
 
         if len(current) >= max_words or (ends_sentence and len(current) >= 2) or long_pause:
             chunks.append(
@@ -130,6 +159,46 @@ def build_caption_chunks(words: List[Dict[str, Any]], max_words: int = 4) -> Lis
             chunks[i]["end"] = chunks[i + 1]["start"]
 
     return chunks
+
+
+def compute_hybrid_beat_windows(
+    duration: float, image_paths: List[str], words: List[Dict[str, Any]]
+) -> List[Tuple[float, float, str, str]]:
+    n_imgs = len(image_paths)
+    target_beats = max(n_imgs, min(28, max(8, int(round(duration / 3.2)))))
+    ideal_step = duration / target_beats
+
+    cut_points = [0.0]
+    for i in range(1, target_beats):
+        target_t = i * ideal_step
+        best_t = target_t
+        best_score = -1e9
+        for idx, w in enumerate(words):
+            t_end = float(w["end"])
+            dist = abs(t_end - target_t)
+            if dist > ideal_step * 0.42:
+                continue
+            gap = (float(words[idx + 1]["start"]) - t_end) if idx + 1 < len(words) else 0.5
+            punct = 0.6 if re.search(r"[.!?,;:]$", w["word"]) else 0.0
+            score = punct + min(0.5, gap) - dist * 0.65
+            if score > best_score:
+                best_score = score
+                best_t = t_end
+        prev_t = cut_points[-1]
+        best_t = max(prev_t + 1.8, min(duration - 1.5 * (target_beats - i), best_t))
+        cut_points.append(round(best_t, 3))
+    cut_points.append(round(duration, 3))
+
+    windows: List[Tuple[float, float, str, str]] = []
+    for i in range(target_beats):
+        st = cut_points[i]
+        en = cut_points[i + 1]
+        img_idx = min(n_imgs - 1, int(i * n_imgs / target_beats))
+        spoken = " ".join(
+            w["word"] for w in words if (w["start"] + w["end"]) * 0.5 >= st and (w["start"] + w["end"]) * 0.5 < en
+        ).strip()
+        windows.append((st, en, image_paths[img_idx], spoken))
+    return windows
 
 
 def extract_json_object(raw_text: str) -> Dict[str, Any]:
@@ -171,119 +240,65 @@ def discover_text_models(client: Any) -> List[str]:
     return priority + discovered[:4]
 
 
-def detect_simulator_by_keywords(text: str) -> Optional[str]:
-    low = text.lower()
-    if any(k in low for k in ["ulu hati", "masuk angin", "saraf jantung", "jalur saraf", "keringat dingin", "dikira maag", "mirip asam lambung", "bagian bawah jantung", "rasa mual", "sinyal nyeri"]):
-        return "heart_nerve_referred_pain"
-    if any(k in low for k in ["plak", "kolesterol", "gumpalan darah", "trombus", "bekuan darah", "pecah", "menyumbat penuh", "tersumbat total"]):
-        return "plaque_rupture_clot"
-    if any(k in low for k in ["serangan jantung", "otot jantung", "arteri koroner", "pembuluh darah jantung", "kekurangan oksigen", "jantung", "koroner"]):
-        return "heart_coronary_flow"
-    if any(k in low for k in ["empedu", "enzim", "lipase", "emulsi", "hati", "liver", "bile", "gallbladder"]):
-        return "gallbladder_bile"
-    if any(k in low for k in ["ginjal", "nefron", "ureter", "urin", "urine", "saring darah", "kidney"]):
-        return "kidney_filtration"
-    if any(k in low for k in ["insulin", "reseptor", "pintu sel", "glut4", "membran sel", "atp", "serap gula"]):
-        return "insulin_gate"
-    if any(k in low for k in ["gula darah", "glukosa", "pembuluh darah", "aliran darah", "sel darah", "bloodstream"]):
-        return "bloodstream_glucose"
-    if any(k in low for k in ["lambung", "pencernaan", "asam lambung", "esofagus", "perut", "stomach", "digest"]):
-        return "stomach_thermal"
-    if any(k in low for k in ["kuah", "bakso", "mangkuk", "lemak padat", "lemak membeku", "bekukan lemak", "mengeras"]):
-        return "fat_soup_cooling"
-    if any(k in low for k in ["termometer", "37°c", "37 derajat", "suhu tubuh", "suhu inti", "0°c", "menghangat"]):
-        return "thermometer_compare"
-    if any(k in low for k in ["es teh", "teh manis", "tumpukan gula", "kubus gula", "kalori gula", "gula berlebih", "sirup", "boba"]):
-        return "sugar_stack"
-    if any(k in low for k in ["air putih", "0 kalori", "nol kalori", "0 kkal", "air tawar", "hidrasi", "air mineral"]):
-        return "water_zero_kcal"
-    return None
-
-
-def direct_with_gemini(
-    client: Any, models_to_try: List[str], duration: float, segments: List[Dict[str, Any]]
-) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
-    transcript_lines = "\n".join(
-        [f"[{s['start']:.2f}s - {s['end']:.2f}s] {s['text']}" for s in segments]
+def direct_hybrid_beats_with_gemini(
+    client: Any,
+    models_to_try: List[str],
+    windows: List[Tuple[float, float, str, str]],
+) -> Optional[Dict[str, Any]]:
+    beat_lines = "\n".join(
+        [
+            f'Beat {idx + 1} [{st:.2f}s - {en:.2f}s] (gambar: {img}): "{spoken}"'
+            for idx, (st, en, img, spoken) in enumerate(windows)
+        ]
     )
-    target_min = max(8, min(18, int(duration / 4.8)))
-    target_max = max(target_min + 2, min(22, int(duration / 3.2)))
 
-    prompt = f"""Bertindaklah sebagai sutradara video edukasi sains & biologi 2D/2.5D berakurasi tinggi (gaya gabungan Kurzgesagt + penjelasan proses anatomis).
-Baca transkrip narasi berdurasi {duration:.2f} detik di bawah ini, lalu rancang storyboard JSON yang SINKRON 100% dengan waktu ucapannya.
+    prompt = f"""Bertindaklah sebagai sutradara Reels edukasi sains berkecepatan tinggi ala Kurzgesagt (pergantian visual tiap ~3 detik).
+Berikut daftar {len(windows)} beat waktu yang SUDAH DIKUNCI ke ilustrasi AI dan ucapan narator:
 
-TRANSKRIP BERWAKTU:
-{transcript_lines}
+{beat_lines}
 
-DAFTAR 12 SIMULATOR PROSES AKURAT BAWAAN (`simulator`) — WAJIB DIPRIORITASKAN:
-- `"heart_coronary_flow"`: Jantung anatomis berdenyut lengkap dengan Aorta, Vena Kava, Arteri Koroner, titik sumbatan, dan zona otot jantung kekurangan oksigen.
-- `"plaque_rupture_clot"`: Penampang Arteri Koroner saat plak kolesterol kuning pecah, memicu gumpalan darah (trombus) & jaring fibrin yang menyumbat penuh aliran darah.
-- `"heart_nerve_referred_pain"`: Siluet tubuh atas memperlihatkan jantung bagian bawah, diafragma, lambung/ulu hati, dan persimpangan jalur saraf bersama menuju otak (menjelaskan mengapa nyeri terasa mirip masuk angin/maag).
-- `"gallbladder_bile"`: Anatomi Hati + Kantung Empedu hijau memeras cairan empedu untuk memecah lemak dengan enzim lipase.
-- `"stomach_thermal"`: Penampang Lambung anatomis huruf J saat cairan turun & dipanaskan ke suhu tubuh 37°C.
-- `"bloodstream_glucose"`: Penampang Pembuluh Darah dengan aliran sel darah merah bikonkaf dan kristal glukosa (gula darah).
-- `"kidney_filtration"`: Penampang Ginjal anatomis (6 piramida nefron, arteri, vena, ureter) menyaring darah.
-- `"insulin_gate"`: Membran sel lapis ganda dengan kunci molekul Insulin membuka kanal GLUT4.
-- `"fat_soup_cooling"`: Penampang mangkuk kuah bakso yang lemaknya mendingin dan mengeras.
-- `"thermometer_compare"`: Termometer medis bergerak naik dari 0°C ke 37°C.
-- `"sugar_stack"`: Gelas es teh manis dengan tumpukan kubus gula 3D.
-- `"water_zero_kcal"`: Gelas air putih kristal jernih 0 kkal dengan molekul H2O.
-- `"custom_svg"`: HANYA dipakai jika topik adegan benar-benar BUKAN salah satu dari 12 simulator di atas.
-
-ATURAN KETAT STORYBOARD:
-1. Pecah video menjadi **{target_min} sampai {target_max} adegan (`scenes`)**, idealnya 3.2 hingga 4.8 detik per adegan, menyambung rapat dari `start: 0.0` sampai `end: {duration:.2f}`.
-2. Khusus adegan pertama (0–3.5 detik), gunakan headline super singkat & menggigit (misal `"BUKAN MASUK ANGIN"` jika topiknya serangan jantung).
-3. `progress_steps`: tepat 5 label tahapan singkat (1-2 kata HURUF BESAR, maks 10 karakter), misal `["GEJALA", "KORONER", "PLAK PECAH", "SARAF", "TINDAKAN"]`.
-4. `layout`: variasikan antara `"vector_stage"`, `"compare_split"`, `"gauge_meter"`, dan `"checklist_steps"`.
-5. `micro_tags`: tepat 2 frasa singkat menggigit (maks 16 karakter).
-6. `transition`: `"zoom_pop"`, `"slide_left"`, `"slide_right"`, `"slide_up"`, atau `"flip_in"`.
-7. `motion_style`: `"float"`, `"pulse"`, `"sway"`, `"bounce"`, atau `"orbit"`.
-8. `vector_brief`: deskripsi objek 2D non-anatomis bila `simulator` adalah `"custom_svg"`.
-9. `character_mode`: `"pip"` pada adegan pembuka, penutup, dan 2-3 momen reaksi; sisanya `"hidden"`.
-10. `pose` (1-9): 1=Menyapa, 2=Terkejut, 3=Bingung, 4=Berpikir, 5=Acung Jempol, 6=Rahasia, 7=Tertawa, 8=Menegaskan, 9=Salam Penutup.
-11. `sfx`: `"boom"`, `"whoosh"`, `"tick"`, `"ding"`, `"warning"`, `"pop"`.
-12. `accent`: `"crimson"`, `"amber"`, `"cyan"`, `"emerald"`, `"gold"`.
+Untuk SETIAP beat (1..{len(windows)}), rancang JSON arahan kinetik yang kontras dan tidak monoton:
+1. `topic_title`: judul singkat topik (2-4 kata HURUF BESAR).
+2. `progress_steps`: tepat 5 label tahapan singkat (1 kata HURUF BESAR, maks 10 karakter).
+3. Di dalam `beats`:
+   - `id`: 1..{len(windows)}
+   - `step_index`: 0..4
+   - `badge`: 1-2 kata HURUF BESAR
+   - `headline`: 2-4 kata HURUF BESAR (khusus Beat 1 topik serangan jantung/masuk angin WAJIB `"BUKAN MASUK ANGIN"`)
+   - `stat_pop`: stiker fakta kilat 1-2 kata (muncul di detik +1.05, misal `"0% OKSIGEN"`, `"PLAK PECAH!"`, `"SARAF SAMA"`, atau `""`)
+   - `camera_motion`: `"zoom_in"`, `"zoom_out"`, `"pan_left"`, `"pan_right"`, `"punch_zoom"`, atau `"tilt_zoom"` (jangan sama 2x berurutan)
+   - `transition`: `"iris_wipe"`, `"diagonal_wipe"`, `"slide_left"`, `"slide_up"`, atau `"zoom_cut"`
+   - `overlay_fx`: `"alert_pulse"`, `"ekg_line"`, `"sparkles"`, `"warning_rays"`, `"nerve_bolts"`, atau `"hope_glow"`
+   - `accent`: `"crimson"`, `"amber"`, `"gold"`, `"cyan"`, atau `"emerald"`
+   - `sfx`: `"boom"`, `"whoosh"`, `"pop"`, `"warning"`, `"ding"`, atau `"tick"`
+   - `show_host`: `true` HANYA pada beat terakhir, sisanya `false`.
 
 KELUARKAN HANYA JSON VALID:
 {{
   "topic_title": "SERANGAN JANTUNG",
-  "progress_steps": ["GEJALA", "KORONER", "PLAK PECAH", "SARAF", "TINDAKAN"],
-  "scenes": [
+  "progress_steps": ["GEJALA", "KORONER", "PLAK", "SARAF", "TINDAKAN"],
+  "beats": [
     {{
       "id": 1,
-      "start": 0.0,
-      "end": 4.2,
       "step_index": 0,
-      "simulator": "heart_nerve_referred_pain",
-      "layout": "vector_stage",
-      "transition": "zoom_pop",
       "badge": "WASPADA GEJALA",
       "headline": "BUKAN MASUK ANGIN",
-      "micro_tags": ["NYERI ULU HATI", "KERINGAT DINGIN"],
-      "metric_value": "",
-      "metric_label": "",
-      "compare_left": "",
-      "compare_right": "",
-      "meter_label": "",
-      "meter_value": "",
-      "meter_percent": 0,
-      "points": [],
+      "stat_pop": "CEK GEJALANYA!",
+      "camera_motion": "punch_zoom",
+      "transition": "zoom_cut",
+      "overlay_fx": "alert_pulse",
       "accent": "crimson",
-      "motion_style": "pulse",
-      "vector_brief": "Warning medical heart icon",
       "sfx": "boom",
-      "character_mode": "pip",
-      "pose": 2
+      "show_host": false
     }}
   ]
-}}
-"""
+}}"""
 
     from google.genai import types
 
     for model_name in models_to_try:
         try:
-            print(f"[2/4] Sutradara AI ({model_name}) merancang storyboard 12 Simulator Sains...")
+            print(f"[2/4] Sutradara AI ({model_name}) merancang koreografi {len(windows)} beat cepat (Mode Hibrida)...")
             resp = client.models.generate_content(
                 model=model_name,
                 contents=prompt,
@@ -293,191 +308,123 @@ KELUARKAN HANYA JSON VALID:
                 ),
             )
             data = extract_json_object(resp.text or "")
-            if isinstance(data.get("scenes"), list) and len(data["scenes"]) >= 4:
-                print(f"    -> Storyboard sukses ({model_name}): {len(data['scenes'])} adegan dirancang!")
-                return data, model_name
+            if isinstance(data.get("beats"), list) and len(data["beats"]) >= 2:
+                print(f"    -> Koreografi Mode Hibrida sukses ({model_name})!")
+                return data
         except Exception as exc:
-            print(f"    -> Model {model_name} gagal ({str(exc)[:160]}), mencoba cadangan...")
-
-    return None, None
-
-
-def enforce_rapid_pacing(scenes: List[Dict[str, Any]], max_scene_dur: float = 5.4) -> List[Dict[str, Any]]:
-    accents = ["crimson", "amber", "cyan", "emerald", "gold"]
-    transitions = ["zoom_pop", "slide_left", "slide_up", "slide_right", "flip_in"]
-    motions = ["bounce", "pulse", "sway", "orbit", "float"]
-    result: List[Dict[str, Any]] = []
-
-    for sc in scenes:
-        dur = sc["end"] - sc["start"]
-        if dur <= max_scene_dur:
-            result.append(sc)
-            continue
-
-        parts = max(2, int(round(dur / 4.0)))
-        sub_dur = dur / parts
-        for p in range(parts):
-            clone = dict(sc)
-            clone["start"] = round(sc["start"] + p * sub_dur, 3)
-            clone["end"] = round(sc["end"] if p == parts - 1 else sc["start"] + (p + 1) * sub_dur, 3)
-            if p > 0:
-                idx_a = accents.index(sc["accent"]) if sc["accent"] in accents else 0
-                clone["accent"] = accents[(idx_a + p) % len(accents)]
-                clone["transition"] = transitions[(sc["id"] + p) % len(transitions)]
-                clone["motion_style"] = motions[(sc["id"] + p) % len(motions)]
-                clone["layout"] = "vector_stage" if p % 2 == 1 else sc["layout"]
-                clone["sfx"] = "pop" if p % 2 == 1 else "whoosh"
-            result.append(clone)
-
-    for idx, sc in enumerate(result):
-        sc["id"] = idx + 1
-    return result
+            print(f"    -> Model {model_name} gagal ({str(exc)[:140]}), mencoba cadangan...")
+    return None
 
 
-ACCENT_HEX = {
-    "amber": ("#F59E0B", "#FDE68A", "#78350F"),
-    "cyan": ("#38BDF8", "#BAE6FD", "#0C4A6E"),
-    "emerald": ("#10B981", "#A7F3D0", "#064E3B"),
-    "crimson": ("#F43F5E", "#FECDD3", "#881337"),
-    "gold": ("#FACC15", "#FEF08A", "#713F12"),
-}
+def build_hybrid_timeline(
+    duration: float,
+    windows: List[Tuple[float, float, str, str]],
+    ai_data: Optional[Dict[str, Any]],
+    captions: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    valid_motions = ["punch_zoom", "zoom_in", "pan_right", "zoom_out", "pan_left", "tilt_zoom"]
+    valid_trans = ["iris_wipe", "diagonal_wipe", "slide_left", "slide_up", "zoom_cut"]
+    valid_fx = ["alert_pulse", "ekg_line", "sparkles", "warning_rays", "nerve_bolts", "hope_glow"]
+    valid_accents = ["crimson", "amber", "gold", "cyan", "emerald"]
+    valid_sfx = ["boom", "whoosh", "pop", "warning", "ding", "tick"]
 
+    ai_beats_by_id: Dict[int, Dict[str, Any]] = {}
+    if ai_data and isinstance(ai_data.get("beats"), list):
+        for idx, b in enumerate(ai_data["beats"]):
+            bid = int(b.get("id", idx + 1) or (idx + 1))
+            ai_beats_by_id[bid] = b
 
-def fallback_svg_layers(accent: str, scene_id: int) -> Dict[str, str]:
-    main, soft, dark = ACCENT_HEX.get(accent, ACCENT_HEX["emerald"])
-    bg = (
-        f'<circle cx="400" cy="400" r="280" fill="{dark}" opacity="0.45"/>'
-        f'<circle cx="400" cy="400" r="210" fill="none" stroke="{main}" stroke-width="5" stroke-dasharray="20 14" opacity="0.6"/>'
-    )
-    hero = (
-        f'<g stroke="{soft}" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">'
-        f'<polygon points="400,190 565,295 565,505 400,610 235,505 235,295" fill="{dark}" stroke="{main}" stroke-width="10"/>'
-        f'<circle cx="400" cy="400" r="88" fill="{main}" stroke="#FFFFFF" stroke-width="6"/>'
-        f'<circle cx="400" cy="400" r="34" fill="{soft}" stroke="none"/>'
-        f"</g>"
-    )
-    fx = (
-        f'<circle cx="205" cy="245" r="14" fill="{soft}" opacity="0.9"/>'
-        f'<circle cx="605" cy="265" r="12" fill="{main}" opacity="0.9"/>'
-        f'<path d="M560 190 L570 212 L592 222 L570 232 L560 254 L550 232 L528 222 L550 212 Z" fill="#FFFFFF" opacity="0.95"/>'
-    )
-    return {"bg": bg, "main": hero, "fx": fx}
+    scenes = []
+    n = len(windows)
+    for idx, (st, en, img_path, spoken) in enumerate(windows):
+        bid = idx + 1
+        ab = ai_beats_by_id.get(bid, {})
+        words_s = spoken.split()
+        fallback_hl = " ".join(words_s[:3]).upper() or f"POIN {bid}"
 
+        prev_same_img = idx > 0 and windows[idx - 1][2] == img_path
+        cam = ab.get("camera_motion") if ab.get("camera_motion") in valid_motions else valid_motions[idx % len(valid_motions)]
+        if prev_same_img:
+            cam = "punch_zoom" if idx % 2 == 1 else "pan_right"
 
-def sanitize_svg_fragment(raw: str, prefix: str) -> str:
-    if not raw or not raw.strip():
-        return ""
-    frag = raw.strip()
-    frag = re.sub(r"^```(?:xml|svg|html)?\s*", "", frag, flags=re.IGNORECASE)
-    frag = re.sub(r"\s*```$", "", frag)
-    frag = re.sub(r"<svg\b[^>]*>", "", frag, flags=re.IGNORECASE)
-    frag = re.sub(r"</svg>", "", frag, flags=re.IGNORECASE)
-    frag = re.sub(r"<(script|style|foreignObject|image|iframe|animate\w*)\b[^>]*>.*?</\1>", "", frag, flags=re.IGNORECASE | re.DOTALL)
-    frag = re.sub(r"<(script|style|foreignObject|image|iframe|animate\w*)\b[^>]*/?>", "", frag, flags=re.IGNORECASE)
-    frag = re.sub(r'\son\w+\s*=\s*("[^"]*"|\'[^\']*\')', "", frag, flags=re.IGNORECASE)
-    frag = re.sub(r"<text\b[^>]*>.*?</text>", "", frag, flags=re.IGNORECASE | re.DOTALL)
-    frag = re.sub(r"&(?!amp;|lt;|gt;|quot;|apos;|#\d+;|#x[0-9a-fA-F]+;)", "&amp;", frag)
-    frag = re.sub(r'\bid="([^"]+)"', rf'id="{prefix}_\1"', frag)
-    frag = re.sub(r"\bid='([^']+)'", rf"id='{prefix}_\1'", frag)
-    frag = re.sub(r"url\(#([^)\"']+)\)", rf"url(#{prefix}_\1)", frag)
-    frag = re.sub(r'href="#([^"]+)"', rf'href="#{prefix}_\1"', frag)
+        trans = ab.get("transition") if ab.get("transition") in valid_trans else valid_trans[idx % len(valid_trans)]
+        if idx == 0:
+            trans = "zoom_cut"
 
-    wrapped = f'<svg xmlns="http://www.w3.org/2000/svg">{frag}</svg>'
-    try:
-        root = ET.fromstring(wrapped)
-    except Exception:
-        return ""
+        fx = ab.get("overlay_fx") if ab.get("overlay_fx") in valid_fx else valid_fx[idx % len(valid_fx)]
+        accent = ab.get("accent") if ab.get("accent") in valid_accents else valid_accents[idx % len(valid_accents)]
+        sfx = ab.get("sfx") if ab.get("sfx") in valid_sfx else ("boom" if idx == 0 else valid_sfx[(idx % (len(valid_sfx) - 1)) + 1])
 
-    valid_shapes = {"path", "circle", "rect", "ellipse", "polygon", "polyline", "line"}
-    has_shape = any(elem.tag.split("}")[-1].lower() in valid_shapes for elem in root.iter())
-    if not has_shape:
-        return ""
-    return frag
-
-
-def parse_single_scene_layers(raw_block: str, scene_id: int, accent: str) -> Optional[Dict[str, str]]:
-    out = {}
-    for key, tag in (("bg", "LAYER_BG"), ("main", "LAYER_MAIN"), ("fx", "LAYER_FX")):
-        m = re.search(rf"<{tag}>(.*?)</{tag}>", raw_block, flags=re.DOTALL | re.IGNORECASE)
-        out[key] = sanitize_svg_fragment(m.group(1), f"s{scene_id}_{key}") if m else ""
-
-    if not out["main"]:
-        return None
-    fb = fallback_svg_layers(accent, scene_id)
-    if not out["bg"]:
-        out["bg"] = fb["bg"]
-    if not out["fx"]:
-        out["fx"] = fb["fx"]
-    return out
-
-
-def generate_custom_svg_batch(
-    client: Any, models_to_try: List[str], batch_scenes: List[Dict[str, Any]]
-) -> Dict[int, Dict[str, str]]:
-    if not batch_scenes:
-        return {}
-    scene_specs = []
-    for sc in batch_scenes:
-        main_hex, soft_hex, dark_hex = ACCENT_HEX.get(sc["accent"], ACCENT_HEX["emerald"])
-        scene_specs.append(
-            f'- SCENE id="{sc["id"]}": Headline="{sc["headline"]}" | Palette=({main_hex}, {soft_hex}, {dark_hex}) | Brief="{sc["vector_brief"]}"'
+        scenes.append(
+            {
+                "id": bid,
+                "start": st,
+                "end": en,
+                "step_index": max(0, min(4, int(ab.get("step_index", int((idx / max(1, n - 1)) * 4)) or 0))),
+                "image_path": img_path,
+                "zoom_crop_alt": prev_same_img,
+                "badge": str(ab.get("badge", "FAKTA SAINS")).upper()[:22],
+                "headline": str(ab.get("headline", fallback_hl)).upper()[:36],
+                "stat_pop": str(ab.get("stat_pop", "") or "").upper()[:20],
+                "camera_motion": cam,
+                "transition": trans,
+                "overlay_fx": fx,
+                "accent": accent,
+                "sfx": sfx,
+                "show_host": bool(ab.get("show_host", idx == n - 1)),
+            }
         )
-    spec_text = "\n".join(scene_specs)
 
-    prompt = f"""You are a master 2D flat-vector illustrator (clean geometric Kurzgesagt style).
-Draw crisp, unmistakable 3-layer 2D vector illustrations ONLY for these non-anatomical scenes:
+    steps = (ai_data or {}).get("progress_steps") or ["GEJALA", "PROSES", "PENYEBAB", "MEKANISME", "SOLUSI"]
+    steps = [str(x).upper()[:12] for x in steps[:5]]
+    while len(steps) < 5:
+        steps.append(f"TAHAP {len(steps) + 1}")
 
-{spec_text}
-
-RULES:
-1. viewBox="0 0 800 800", hero centered inside x:130..670, y:130..670.
-2. Wrap each scene inside `<SCENE id="X">...</SCENE>` with:
-   - `<LAYER_BG>...</LAYER_BG>` (soft ring/glow, NO full-canvas solid rect)
-   - `<LAYER_MAIN>...</LAYER_MAIN>` (10–22 crisp layered shapes forming a recognizable object)
-   - `<LAYER_FX>...</LAYER_FX>` (sparkles, arrows, bubbles, stars)
-3. Zero `<svg>`, `</svg>`, `<text>`, `<script>`, `<style>`, `<animate>`. Valid XML only with double quotes."""
-
-    from google.genai import types
-
-    results: Dict[int, Dict[str, str]] = {}
-    for model_name in models_to_try[:2]:
-        try:
-            resp = client.models.generate_content(
-                model=model_name,
-                contents=prompt,
-                config=types.GenerateContentConfig(temperature=0.55, max_output_tokens=8192),
-            )
-            raw = resp.text or ""
-            for sc in batch_scenes:
-                sid = sc["id"]
-                if sid in results:
-                    continue
-                m = re.search(
-                    rf'<SCENE\s+id=["\']?{sid}["\']?\s*>(.*?)</SCENE>',
-                    raw,
-                    flags=re.DOTALL | re.IGNORECASE,
-                )
-                if m:
-                    parsed = parse_single_scene_layers(m.group(1), sid, sc["accent"])
-                    if parsed:
-                        results[sid] = parsed
-            if len(results) == len(batch_scenes):
-                ids_str = ", ".join(str(s["id"]) for s in batch_scenes)
-                print(f"    -> [Custom SVG AI] Adegan [{ids_str}] siap.")
-                return results
-        except Exception as exc:
-            print(f"    -> [Custom SVG retry] ({model_name}): {str(exc)[:110]}")
-            time.sleep(2.5)
-
-    for sc in batch_scenes:
-        if sc["id"] not in results:
-            results[sc["id"]] = fallback_svg_layers(sc["accent"], sc["id"])
-    return results
+    return {
+        "render_mode": "hybrid_images",
+        "series": SERIES_TITLE,
+        "topic_title": str((ai_data or {}).get("topic_title", SERIES_TITLE)).upper()[:36],
+        "fps": VIDEO_FPS,
+        "duration_seconds": duration,
+        "progress_steps": steps,
+        "scenes": scenes,
+        "captions": captions,
+    }
 
 
-def build_fallback_plan(duration: float, segments: List[Dict[str, Any]]) -> Dict[str, Any]:
-    print("[2/4] Menyusun storyboard Simulator Sains otomatis dari segmen Whisper...")
-    target_scenes = max(8, min(18, int(round(duration / 4.2))))
+def detect_simulator_by_keywords(text: str) -> Optional[str]:
+    low = text.lower()
+    if any(k in low for k in ["ulu hati", "masuk angin", "saraf jantung", "jalur saraf", "keringat dingin", "dikira maag", "mirip asam lambung", "bagian bawah jantung", "rasa mual"]):
+        return "heart_nerve_referred_pain"
+    if any(k in low for k in ["plak", "kolesterol", "gumpalan darah", "trombus", "bekuan darah", "pecah", "menyumbat penuh"]):
+        return "plaque_rupture_clot"
+    if any(k in low for k in ["serangan jantung", "otot jantung", "arteri koroner", "pembuluh darah jantung", "kekurangan oksigen", "jantung", "koroner"]):
+        return "heart_coronary_flow"
+    if any(k in low for k in ["empedu", "enzim", "lipase", "emulsi", "hati", "liver"]):
+        return "gallbladder_bile"
+    if any(k in low for k in ["ginjal", "nefron", "ureter", "urin", "saring darah"]):
+        return "kidney_filtration"
+    if any(k in low for k in ["insulin", "reseptor", "pintu sel", "glut4", "membran sel", "atp"]):
+        return "insulin_gate"
+    if any(k in low for k in ["gula darah", "glukosa", "pembuluh darah", "aliran darah", "sel darah"]):
+        return "bloodstream_glucose"
+    if any(k in low for k in ["lambung", "pencernaan", "asam lambung", "esofagus", "perut"]):
+        return "stomach_thermal"
+    if any(k in low for k in ["kuah", "bakso", "mangkuk", "lemak padat", "lemak membeku"]):
+        return "fat_soup_cooling"
+    if any(k in low for k in ["termometer", "37°c", "37 derajat", "suhu tubuh", "0°c"]):
+        return "thermometer_compare"
+    if any(k in low for k in ["es teh", "teh manis", "tumpukan gula", "kubus gula", "gula berlebih"]):
+        return "sugar_stack"
+    if any(k in low for k in ["air putih", "0 kalori", "nol kalori", "0 kkal", "air tawar"]):
+        return "water_zero_kcal"
+    return None
+
+
+def build_simulator_fallback_timeline(
+    duration: float, segments: List[Dict[str, Any]], captions: List[Dict[str, Any]]
+) -> Dict[str, Any]:
+    target_scenes = max(8, min(18, int(round(duration / 3.5))))
     step_dur = duration / target_scenes
     accents = ["crimson", "amber", "cyan", "emerald", "gold"]
     sfx_list = ["boom", "whoosh", "pop", "ding", "warning", "tick"]
@@ -489,21 +436,19 @@ def build_fallback_plan(duration: float, segments: List[Dict[str, Any]]) -> Dict
         st = round(i * step_dur, 3)
         en = round(duration if i == target_scenes - 1 else (i + 1) * step_dur, 3)
         mid = (st + en) / 2.0
-        matching_text = ""
-        for seg in segments:
-            if seg["start"] <= mid <= seg["end"] or (seg["start"] >= st and seg["start"] < en):
-                matching_text = seg["text"]
-                break
+        matching_text = next(
+            (seg["text"] for seg in segments if seg["start"] <= mid <= seg["end"] or (seg["start"] >= st and seg["start"] < en)),
+            "",
+        )
         words_seg = matching_text.split()
         headline = " ".join(words_seg[:4]).upper() or f"POIN {i + 1}"
-        sim_guess = detect_simulator_by_keywords(matching_text) or "custom_svg"
         scenes.append(
             {
                 "id": i + 1,
                 "start": st,
                 "end": en,
                 "step_index": min(4, int((i / max(1, target_scenes - 1)) * 4)),
-                "simulator": sim_guess,
+                "simulator": detect_simulator_by_keywords(matching_text) or "heart_coronary_flow",
                 "layout": "vector_stage",
                 "transition": transitions[i % len(transitions)],
                 "badge": "FAKTA SAINS" if i > 0 else "WASPADA GEJALA",
@@ -522,125 +467,25 @@ def build_fallback_plan(duration: float, segments: List[Dict[str, Any]]) -> Dict
                 "points": [],
                 "accent": accents[i % len(accents)],
                 "motion_style": "pulse",
-                "vector_brief": matching_text[:120] or "Clean science icon",
+                "vector_brief": matching_text[:120],
                 "sfx": sfx_list[i % len(sfx_list)],
-                "character_mode": "pip" if i in (0, 4, target_scenes - 1) else "hidden",
+                "character_mode": "pip" if i in (0, target_scenes - 1) else "hidden",
                 "pose": poses[i % len(poses)],
-            }
-        )
-
-    return {
-        "topic_title": SERIES_TITLE,
-        "progress_steps": ["GEJALA", "KORONER", "PLAK", "SARAF", "SOLUSI"],
-        "scenes": scenes,
-    }
-
-
-def normalize_scenes(plan: Dict[str, Any], duration: float) -> Dict[str, Any]:
-    raw_scenes = plan.get("scenes") or []
-    valid_accents = {"amber", "cyan", "emerald", "crimson", "gold"}
-    valid_sfx = {"boom", "whoosh", "tick", "ding", "warning", "pop"}
-    valid_modes = {"hero", "pip", "hidden"}
-    valid_layouts = {"vector_stage", "compare_split", "gauge_meter", "checklist_steps"}
-    valid_motions = {"float", "pulse", "sway", "bounce", "orbit"}
-    valid_transitions = {"zoom_pop", "slide_left", "slide_right", "slide_up", "flip_in"}
-
-    cleaned = []
-    for idx, sc in enumerate(raw_scenes):
-        st = max(0.0, float(sc.get("start", 0.0)))
-        en = min(duration, float(sc.get("end", duration)))
-        if en <= st:
-            en = min(duration, st + 2.8)
-        pose_num = max(1, min(9, int(sc.get("pose", 1) or 1)))
-        layout = sc.get("layout") if sc.get("layout") in valid_layouts else "vector_stage"
-        pts = sc.get("points") if isinstance(sc.get("points"), list) else []
-        pts = [str(p).strip()[:36] for p in pts if str(p).strip()][:3]
-        if layout == "checklist_steps" and len(pts) < 2:
-            layout = "vector_stage"
-        comp_l = str(sc.get("compare_left", "") or "").strip().upper()[:28]
-        comp_r = str(sc.get("compare_right", "") or "").strip().upper()[:28]
-        if layout == "compare_split" and (not comp_l or not comp_r):
-            layout = "vector_stage"
-        meter_val = str(sc.get("meter_value", "") or "").strip().upper()[:14]
-        meter_pct = max(0, min(100, int(sc.get("meter_percent", 0) or 0)))
-        if layout == "gauge_meter" and not meter_val:
-            layout = "vector_stage"
-
-        headline = str(sc.get("headline", "")).upper()[:40]
-        badge = str(sc.get("badge", "SAINS")).upper()[:24]
-        brief = str(sc.get("vector_brief", "")).strip()
-        mtags_raw = sc.get("micro_tags") if isinstance(sc.get("micro_tags"), list) else []
-        micro_tags = [str(t).strip().upper()[:18] for t in mtags_raw if str(t).strip()][:2]
-
-        sim_choice = str(sc.get("simulator", "custom_svg") or "custom_svg").strip()
-        if sim_choice not in VALID_SIMULATORS:
-            sim_choice = "custom_svg"
-        combined_text = f"{headline} {badge} {brief} {' '.join(micro_tags)}"
-        forced_sim = detect_simulator_by_keywords(combined_text)
-        if forced_sim and sim_choice == "custom_svg":
-            sim_choice = forced_sim
-
-        cleaned.append(
-            {
-                "id": idx + 1,
-                "start": round(st, 3),
-                "end": round(en, 3),
-                "step_index": max(0, min(4, int(sc.get("step_index", 0) or 0))),
-                "simulator": sim_choice,
-                "layout": layout,
-                "transition": sc.get("transition")
-                if sc.get("transition") in valid_transitions
-                else list(valid_transitions)[idx % len(valid_transitions)],
-                "badge": badge,
-                "headline": headline,
-                "micro_tags": micro_tags,
-                "metric_value": str(sc.get("metric_value", "") or "").upper()[:14],
-                "metric_label": str(sc.get("metric_label", "") or "").upper()[:26],
-                "compare_left": comp_l,
-                "compare_right": comp_r,
-                "meter_label": str(sc.get("meter_label", "") or "").upper()[:26],
-                "meter_value": meter_val,
-                "meter_percent": meter_pct,
-                "points": pts,
-                "accent": sc.get("accent") if sc.get("accent") in valid_accents else "crimson",
-                "motion_style": sc.get("motion_style")
-                if sc.get("motion_style") in valid_motions
-                else "pulse",
-                "vector_brief": brief or "Vibrant flat 2D science icon",
-                "sfx": sc.get("sfx") if sc.get("sfx") in valid_sfx else "pop",
-                "character_mode": sc.get("character_mode")
-                if sc.get("character_mode") in valid_modes
-                else "hidden",
-                "pose": pose_num,
                 "svg_bg": "",
                 "svg_main": "",
                 "svg_fx": "",
             }
         )
 
-    if cleaned:
-        cleaned[0]["start"] = 0.0
-        for i in range(len(cleaned) - 1):
-            cleaned[i]["end"] = cleaned[i + 1]["start"]
-            if cleaned[i]["end"] <= cleaned[i]["start"]:
-                cleaned[i]["end"] = round(cleaned[i]["start"] + 1.8, 3)
-                cleaned[i + 1]["start"] = cleaned[i]["end"]
-        cleaned[-1]["end"] = duration
-
-    cleaned = enforce_rapid_pacing(cleaned, max_scene_dur=5.4)
-
-    steps = plan.get("progress_steps") or ["GEJALA", "KORONER", "PLAK", "SARAF", "SOLUSI"]
-    steps = [str(x).upper()[:12] for x in steps[:5]]
-    while len(steps) < 5:
-        steps.append(f"TAHAP {len(steps) + 1}")
-
     return {
+        "render_mode": "simulator_auto",
         "series": SERIES_TITLE,
-        "topic_title": str(plan.get("topic_title", SERIES_TITLE)).upper()[:40],
+        "topic_title": SERIES_TITLE,
         "fps": VIDEO_FPS,
         "duration_seconds": duration,
-        "progress_steps": steps,
-        "scenes": cleaned,
+        "progress_steps": ["GEJALA", "KORONER", "PLAK", "SARAF", "TINDAKAN"],
+        "scenes": scenes,
+        "captions": captions,
     }
 
 
@@ -661,44 +506,26 @@ def main():
         except Exception as exc:
             print(f"[!] Gagal inisialisasi Gemini SDK: {exc}")
 
-    plan = None
-    working_model = None
-    if client and models_to_try:
-        plan, working_model = direct_with_gemini(client, models_to_try, duration, segments)
-        if working_model and working_model in models_to_try:
-            models_to_try.remove(working_model)
-            models_to_try.insert(0, working_model)
-
-    if not plan:
-        plan = build_fallback_plan(duration, segments)
-
-    timeline = normalize_scenes(plan, duration)
-    timeline["captions"] = caption_chunks
-
-    scenes = timeline["scenes"]
-    sim_count = sum(1 for s in scenes if s["simulator"] != "custom_svg")
-    custom_scenes = [s for s in scenes if s["simulator"] == "custom_svg"]
-    print(f"[3/4] Total {len(scenes)} adegan: {sim_count} Simulator Proses Akurat | {len(custom_scenes)} Custom SVG.")
-
-    batch_size = 4
-    for i in range(0, len(custom_scenes), batch_size):
-        batch = custom_scenes[i : i + batch_size]
-        if client and models_to_try:
-            batch_map = generate_custom_svg_batch(client, models_to_try, batch)
-            time.sleep(1.5)
-        else:
-            batch_map = {sc["id"]: fallback_svg_layers(sc["accent"], sc["id"]) for sc in batch}
-        for sc in batch:
-            layers = batch_map.get(sc["id"]) or fallback_svg_layers(sc["accent"], sc["id"])
-            sc["svg_bg"] = layers["bg"]
-            sc["svg_main"] = layers["main"]
-            sc["svg_fx"] = layers["fx"]
+    hybrid_images = scan_hybrid_scene_images(SCENES_IMAGE_DIR)
+    if hybrid_images:
+        print(f"[MODE HIBRIDA AKTIF] Ditemukan {len(hybrid_images)} ilustrasi AI di {SCENES_IMAGE_DIR}/!")
+        windows = compute_hybrid_beat_windows(duration, hybrid_images, words)
+        print(f"    -> Ritme Rapid-Cut terkunci: {len(windows)} beat (rata-rata {duration / len(windows):.2f} detik/beat).")
+        ai_data = (
+            direct_hybrid_beats_with_gemini(client, models_to_try, windows)
+            if (client and models_to_try)
+            else None
+        )
+        timeline = build_hybrid_timeline(duration, windows, ai_data, caption_chunks)
+    else:
+        print(f"[INFO] Folder {SCENES_IMAGE_DIR}/ belum berisi gambar AI -> menjalankan mode Simulator Bawaan.")
+        timeline = build_simulator_fallback_timeline(duration, segments, caption_chunks)
 
     os.makedirs(os.path.dirname(TIMELINE_OUT), exist_ok=True)
     with open(TIMELINE_OUT, "w", encoding="utf-8") as f:
         json.dump(timeline, f, ensure_ascii=False, indent=2)
 
-    print(f"[4/4] Selesai! Timeline v4.2 (12 Simulator Sains) tersimpan di {TIMELINE_OUT}.")
+    print(f"[4/4] Selesai! Mode: {timeline['render_mode']} | {len(timeline['scenes'])} beat tersimpan di {TIMELINE_OUT}.")
 
 
 if __name__ == "__main__":
