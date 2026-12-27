@@ -50,20 +50,6 @@ const smootherstep = (x: number): number => {
 
 const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
 
-const mixChannel = (a: number, b: number, t: number): number =>
-  Math.round(lerp(a, b, clamp(t, 0, 1)));
-
-const mixRgb = (
-  c1: [number, number, number],
-  c2: [number, number, number],
-  t: number
-): string =>
-  `rgb(${mixChannel(c1[0], c2[0], t)}, ${mixChannel(c1[1], c2[1], t)}, ${mixChannel(
-    c1[2],
-    c2[2],
-    t
-  )})`;
-
 export const isHeartAttackEpisode = (
   topicTitle: string,
   captions: JourneyCaptionChunk[],
@@ -117,85 +103,147 @@ const extractActCues = (
 
   const raw2 = findFirstTime(
     ["plak", "kolesterol", "biang", "menumpuk"],
-    t1 + 3.5,
+    t1 + 3.2,
     0.34
   );
-  const t2 = clamp(Math.max(raw2, t1 + 4.8), duration * 0.29, duration * 0.44);
+  const t2 = clamp(Math.max(raw2, t1 + 4.5), duration * 0.29, duration * 0.44);
 
   const raw3 = findFirstTime(
     ["pecah", "gumpalan", "menyumbat", "seketika"],
-    t2 + 3.0,
-    0.47
+    t2 + 2.8,
+    0.48
   );
-  const t3 = clamp(Math.max(raw3, t2 + 4.2), duration * 0.43, duration * 0.59);
+  const t3 = clamp(Math.max(raw3, t2 + 4.0), duration * 0.43, duration * 0.60);
 
   const raw4 = findFirstTime(
     ["kenapa", "bawah", "saraf", "lambung", "mual"],
-    t3 + 4.0,
-    0.63
+    t3 + 3.8,
+    0.64
   );
-  const t4 = clamp(Math.max(raw4, t3 + 5.2), duration * 0.58, duration * 0.77);
+  const t4 = clamp(Math.max(raw4, t3 + 5.0), duration * 0.58, duration * 0.77);
 
   const raw5 = findFirstTime(
     ["bagikan", "keluarga", "pertolongan", "medis"],
-    t4 + 5.0,
+    t4 + 4.8,
     0.84
   );
-  const t5 = clamp(Math.max(raw5, t4 + 5.8), duration * 0.78, duration * 0.90);
+  const t5 = clamp(Math.max(raw5, t4 + 5.5), duration * 0.78, duration * 0.90);
 
   return { t0: 0, t1, t2, t3, t4, t5, tEnd: duration };
 };
 
-// Label penunjuk datar ala Kurzgesagt (ringan di CPU)
-const PaperFlag: React.FC<{
-  x: number;
-  y: number;
-  tx: number;
-  ty: number;
-  label: string;
+const getHeartbeatScale = (t: number, intensity = 1.0): number => {
+  const phase = t % 0.92;
+  if (phase < 0.14) {
+    return 1 + Math.sin((phase / 0.14) * Math.PI) * 0.052 * intensity;
+  }
+  if (phase > 0.22 && phase < 0.34) {
+    return 1 + Math.sin(((phase - 0.22) / 0.12) * Math.PI) * 0.028 * intensity;
+  }
+  return 1;
+};
+
+// ---------------------------------------------------------------------------
+// ELEMEN GRAFIS KHAS KURZGESAGT (RINGAN 100% DI CPU)
+// ---------------------------------------------------------------------------
+const SunburstRays: React.FC<{
+  cx: number;
+  cy: number;
+  radius: number;
   color: string;
   opacity: number;
-}> = ({ x, y, tx, ty, label, color, opacity }) => {
+  rotDeg: number;
+  rayCount?: number;
+}> = ({ cx, cy, radius, color, opacity, rotDeg, rayCount = 12 }) => {
+  const rays = [];
+  const step = 360 / rayCount;
+  for (let i = 0; i < rayCount; i++) {
+    const a1 = ((i * step) * Math.PI) / 180;
+    const a2 = ((i * step + step * 0.44) * Math.PI) / 180;
+    const x1 = cx + Math.cos(a1) * radius;
+    const y1 = cy + Math.sin(a1) * radius;
+    const x2 = cx + Math.cos(a2) * radius;
+    const y2 = cy + Math.sin(a2) * radius;
+    rays.push(
+      <polygon
+        key={i}
+        points={`${cx},${cy} ${x1.toFixed(1)},${y1.toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)}`}
+        fill={color}
+      />
+    );
+  }
+  return (
+    <g
+      opacity={opacity}
+      transform={`rotate(${rotDeg.toFixed(2)} ${cx} ${cy})`}
+    >
+      {rays}
+    </g>
+  );
+};
+
+const SparkleStar: React.FC<{
+  x: number;
+  y: number;
+  size: number;
+  color: string;
+  t: number;
+  phase: number;
+}> = ({ x, y, size, color, t, phase }) => {
+  const pulse = 0.55 + Math.sin(t * 4.2 + phase) * 0.45;
+  const s = size * (0.7 + pulse * 0.45);
+  return (
+    <path
+      d={`M ${x} ${y - s} Q ${x} ${y}, ${x + s} ${y} Q ${x} ${y}, ${x} ${y + s} Q ${x} ${y}, ${x - s} ${y} Q ${x} ${y}, ${x} ${y - s} Z`}
+      fill={color}
+      opacity={0.35 + pulse * 0.65}
+    />
+  );
+};
+
+// Label pita solid ringkas ala Kurzgesagt (terkunci aman di dalam 1080px agar 0% terpotong!)
+const KurzTag: React.FC<{
+  px: number;
+  py: number;
+  lx: number;
+  ly: number;
+  label: string;
+  bg: string;
+  fg?: string;
+  opacity: number;
+}> = ({ px, py, lx, ly, label, bg, fg = "#0B1024", opacity }) => {
   if (opacity <= 0.02) return null;
-  const w = Math.max(108, label.length * 11.8 + 30);
-  const bx = tx - w / 2;
+  const w = Math.max(132, label.length * 13.5 + 34);
+  const safeLx = clamp(lx, w / 2 + 28, 1080 - w / 2 - 28);
+  const bx = safeLx - w / 2;
   return (
     <g opacity={opacity}>
       <line
-        x1={x}
-        y1={y}
-        x2={tx}
-        y2={ty}
-        stroke={color}
-        strokeWidth={3}
-        strokeDasharray="6 5"
+        x1={px}
+        y1={py}
+        x2={safeLx}
+        y2={ly}
+        stroke={bg}
+        strokeWidth={4}
+        strokeLinecap="round"
       />
-      <circle cx={x} cy={y} r={7} fill={color} />
-      <circle cx={x} cy={y} r={3} fill="#090D1E" />
+      <circle cx={px} cy={py} r={9} fill={bg} />
+      <circle cx={px} cy={py} r={4} fill="#FFFFFF" />
       <rect
-        x={bx + 4}
-        y={ty - 16}
+        x={bx + 5}
+        y={ly - 20}
         width={w}
-        height={38}
-        rx={12}
-        fill="rgba(4, 7, 18, 0.55)"
+        height={44}
+        rx={22}
+        fill="rgba(8, 10, 24, 0.36)"
       />
-      <rect
-        x={bx}
-        y={ty - 20}
-        width={w}
-        height={38}
-        rx={12}
-        fill="#0D142B"
-        stroke={color}
-        strokeWidth={2.5}
-      />
+      <rect x={bx} y={ly - 24} width={w} height={44} rx={22} fill={bg} />
       <text
-        x={tx}
-        y={ty + 6}
-        fill="#FFFFFF"
-        fontSize={18}
-        fontWeight={800}
+        x={safeLx}
+        y={ly + 6}
+        fill={fg}
+        fontSize={21}
+        fontWeight={900}
         textAnchor="middle"
         fontFamily="Segoe UI, Inter, system-ui, sans-serif"
       >
@@ -205,219 +253,225 @@ const PaperFlag: React.FC<{
   );
 };
 
-// Detak jantung lub-dub realistis
-const getHeartbeatScale = (t: number, intensity = 1.0): number => {
-  const phase = t % 0.92;
-  if (phase < 0.14) {
-    return 1 + Math.sin((phase / 0.14) * Math.PI) * 0.048 * intensity;
-  }
-  if (phase > 0.22 && phase < 0.34) {
-    return 1 + Math.sin(((phase - 0.22) / 0.12) * Math.PI) * 0.026 * intensity;
-  }
-  return 1;
-};
-
 // ---------------------------------------------------------------------------
-// ACT 1: SILUET DADA BERLAPIS KERTAS (BUKAN MASUK ANGIN)
+// ACT 1 (FULL-BLEED 1080x1920): KARAKTER KURZGESAGT + X-RAY DADA & ULU HATI
 // ---------------------------------------------------------------------------
-const TorsoPaperCutLayer: React.FC<{
+const Act1CharacterFullBleed: React.FC<{
   t: number;
-  diveProgress: number;
-  opacity: number;
-  calloutOp: number;
-}> = ({ t, diveProgress, opacity, calloutOp }) => {
-  if (opacity <= 0.01) return null;
-
-  const torsoZoom = lerp(1.0, 2.55, diveProgress);
-  const torsoTx = lerp(0, -35, diveProgress);
-  const torsoTy = lerp(0, 125, diveProgress);
-  const ribsSpread = lerp(0, 62, diveProgress);
+  dive12: number;
+}> = ({ t, dive12 }) => {
   const beat = getHeartbeatScale(t, 1.0);
-  const pulse = (t * 0.95) % 1;
+  const breath = Math.sin(t * 2.4) * 5;
+  const pulse = (t * 1.05) % 1;
+  const calloutOp = smootherstep(clamp(t / 0.9, 0, 1)) * (1 - dive12);
+  const ekgShift = (t * 170) % 240;
+
+  const camZoom = lerp(1.0, 1.48, dive12);
+  const camFocusY = lerp(960, 1015, dive12);
 
   const sweats = [
-    { x: 318, off: 0.0, s: 1.0 },
-    { x: 472, off: 0.35, s: 0.85 },
-    { x: 286, off: 0.68, s: 0.78 },
+    { x: 405, baseY: 590, off: 0.0, s: 1.05 },
+    { x: 675, baseY: 615, off: 0.42, s: 0.92 },
+    { x: 375, baseY: 660, off: 0.74, s: 0.8 },
   ];
-
-  const ekgShift = (t * 140) % 220;
 
   return (
     <svg
-      viewBox="0 0 900 900"
-      style={{
-        position: "absolute",
-        inset: 0,
-        width: "100%",
-        height: "100%",
-        opacity,
-      }}
+      viewBox="0 0 1080 1920"
+      style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }}
     >
       <defs>
-        <linearGradient id="pjTorsoBase" x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stopColor="#1E294B" />
-          <stop offset="100%" stopColor="#111833" />
+        <radialGradient id="k1Bg" cx="50%" cy="48%" r="72%">
+          <stop offset="0%" stopColor="#FFB703" />
+          <stop offset="48%" stopColor="#FB5607" />
+          <stop offset="100%" stopColor="#9B1B30" />
+        </radialGradient>
+        <linearGradient id="k1Shirt" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="#264653" />
+          <stop offset="100%" stopColor="#14213D" />
         </linearGradient>
-        <linearGradient id="pjTorsoShade" x1="0%" y1="0%" x2="100%" y2="0%">
-          <stop offset="0%" stopColor="#2A3966" />
-          <stop offset="100%" stopColor="#162040" />
+        <linearGradient id="k1Skin" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="#FFD6A5" />
+          <stop offset="100%" stopColor="#E9A178" />
         </linearGradient>
-        <linearGradient id="pjHeartMini" x1="20%" y1="10%" x2="90%" y2="90%">
-          <stop offset="0%" stopColor="#FF5C77" />
-          <stop offset="100%" stopColor="#C81E4A" />
-        </linearGradient>
-        <linearGradient id="pjStomMini" x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stopColor="#F59E0B" />
-          <stop offset="100%" stopColor="#B45309" />
-        </linearGradient>
-        <clipPath id="pjEkgClip">
-          <rect x="234" y="722" width="432" height="50" rx="12" />
+        <clipPath id="k1XrayWindow">
+          <circle cx="540" cy="1065" r="228" />
+        </clipPath>
+        <clipPath id="k1EkgClip">
+          <rect x="230" y="1352" width="620" height="62" rx="14" />
         </clipPath>
       </defs>
 
+      {/* Latar Oranye-Koral Cerah Penuh + Sunburst Berputar */}
+      <rect x="0" y="0" width="1080" height="1920" fill="url(#k1Bg)" />
+      <SunburstRays
+        cx={540}
+        cy={960}
+        radius={1300}
+        color="#FFF3B0"
+        opacity={0.14}
+        rotDeg={t * 7}
+        rayCount={14}
+      />
+
+      {/* Lapisan bukit kertas dekoratif bawah */}
+      <path
+        d="M -40 1560 Q 260 1440, 560 1540 T 1140 1480 L 1140 1960 L -40 1960 Z"
+        fill="#6A0F28"
+        opacity="0.55"
+      />
+      <path
+        d="M -40 1650 Q 340 1555, 700 1635 T 1140 1590 L 1140 1960 L -40 1960 Z"
+        fill="#4A0A1E"
+        opacity="0.72"
+      />
+
       <g
-        transform={`translate(${450 + torsoTx} ${450 + torsoTy}) scale(${torsoZoom}) translate(-450 -450)`}
+        transform={`translate(540 ${camFocusY}) scale(${camZoom}) translate(-540 ${-camFocusY})`}
       >
-        {/* Bayangan kertas datar */}
-        <path
-          d="M 382 118 L 382 184 C 276 205, 206 260, 195 362 L 185 780 L 745 780 L 735 362 C 724 260, 654 205, 548 184 L 548 118 Z"
-          fill="rgba(3, 6, 16, 0.52)"
-        />
-        {/* Badan tubuh utama lineless */}
-        <path
-          d="M 368 106 L 368 172 C 262 194, 192 248, 180 350 L 170 770 L 730 770 L 720 350 C 708 248, 638 194, 532 172 L 532 106 Z"
-          fill="url(#pjTorsoBase)"
-        />
-        {/* Split-shading kiri terang */}
-        <path
-          d="M 368 106 L 368 172 C 262 194, 192 248, 180 350 L 170 770 L 450 770 L 450 106 Z"
-          fill="url(#pjTorsoShade)"
-          opacity="0.55"
-        />
+        <ellipse cx="558" cy="1535" rx="340" ry="44" fill="rgba(45, 6, 20, 0.42)" />
 
-        {/* Rongga dada potongan kertas berlapis */}
-        <ellipse cx="450" cy="425" rx="198" ry="220" fill="#0B1024" />
-        <ellipse cx="450" cy="425" rx="172" ry="194" fill="#131B36" />
+        {/* KARAKTER KURZGESAGT (Lineless, Split-Shaded, Rim-Light Dada!) */}
+        <g transform={`translate(0 ${breath})`}>
+          <circle cx="540" cy="595" r="146" fill="#1D1B38" />
 
-        {/* Diafragma lengkung */}
-        <path
-          d="M 278 518 Q 450 470, 622 518 L 622 544 Q 450 496, 278 544 Z"
-          fill="#263358"
-        />
-
-        {/* Area Lambung / Ulu Hati */}
-        <path
-          d="M 442 528 C 402 536, 378 578, 392 624 C 406 672, 472 695, 534 674 C 572 660, 588 625, 608 614 L 608 584 C 574 588, 545 612, 512 608 C 482 604, 476 570, 480 532 Z"
-          fill="url(#pjStomMini)"
-          opacity="0.82"
-        />
-
-        {/* Gelombang peringatan nyeri ulu hati */}
-        <circle
-          cx="458"
-          cy="562"
-          r={24 + pulse * 78}
-          fill="none"
-          stroke="#FF4D6D"
-          strokeWidth="6"
-          opacity={(1 - pulse) * 0.85}
-        />
-        <circle
-          cx="458"
-          cy="562"
-          r={16 + ((pulse + 0.5) % 1) * 78}
-          fill="none"
-          stroke="#FFD166"
-          strokeWidth="4"
-          opacity={(1 - ((pulse + 0.5) % 1)) * 0.7}
-        />
-        <circle cx="458" cy="562" r="22" fill="#FF4D6D" opacity="0.85" />
-
-        {/* Jantung mini berdetak (titik bidik zoom kamera) */}
-        <g transform={`translate(476 385) scale(${beat}) translate(-476 -385)`}>
           <path
-            d="M 442 308 C 396 312, 376 358, 386 410 C 398 468, 456 502, 518 506 C 556 506, 582 462, 578 408 C 572 346, 524 298, 476 316 C 460 306, 452 308, 442 308 Z"
-            fill="rgba(5, 8, 18, 0.45)"
-            transform="translate(8 10)"
+            d="M 248 1530 L 274 965 C 284 820, 385 758, 540 758 C 695 758, 796 820, 806 965 L 832 1530 Z"
+            fill="url(#k1Shirt)"
           />
           <path
-            d="M 442 308 C 396 312, 376 358, 386 410 C 398 468, 456 502, 518 506 C 556 506, 582 462, 578 408 C 572 346, 524 298, 476 316 C 460 306, 452 308, 442 308 Z"
-            fill="url(#pjHeartMini)"
+            d="M 248 1530 L 274 965 C 284 820, 385 758, 540 758 L 540 1530 Z"
+            fill="#345F70"
+            opacity="0.55"
           />
+
+          <rect x="492" y="700" width="96" height="92" rx="34" fill="#D98B62" />
+
+          <circle cx="540" cy="618" r="126" fill="url(#k1Skin)" />
+          {/* Pantulan cahaya hangat dari dada ke dagu & pipi bawah */}
           <path
-            d="M 452 325 C 420 332, 408 366, 414 405 C 420 438, 446 462, 478 475 C 455 446, 446 408, 452 365 Z"
-            fill="#FF8FA3"
-            opacity="0.45"
+            d="M 436 668 C 468 732, 612 732, 644 668 C 610 706, 470 706, 436 668 Z"
+            fill="#FF5C77"
+            opacity="0.52"
           />
+          <circle cx="412" cy="624" r="24" fill="#F2B88B" />
+          <circle cx="668" cy="624" r="24" fill="#DC8F66" />
+          <path
+            d="M 412 602 C 414 495, 666 495, 668 602 C 625 556, 565 544, 512 566 C 468 584, 434 576, 412 602 Z"
+            fill="#1D1B38"
+          />
+
+          {/* Ekspresi wajah meringis */}
+          <path d="M 476 592 L 516 604" stroke="#1D1B38" strokeWidth="10" strokeLinecap="round" />
+          <path d="M 604 592 L 564 604" stroke="#1D1B38" strokeWidth="10" strokeLinecap="round" />
+          <circle cx="496" cy="628" r="11" fill="#1D1B38" />
+          <circle cx="584" cy="628" r="11" fill="#1D1B38" />
+          <circle cx="492" cy="624" r="3.5" fill="#FFFFFF" />
+          <circle cx="580" cy="624" r="3.5" fill="#FFFFFF" />
+          <path
+            d="M 514 678 Q 540 662, 566 678"
+            fill="none"
+            stroke="#8A2B36"
+            strokeWidth="9"
+            strokeLinecap="round"
+          />
+
+          {/* Lengan memegang area dada dan ulu hati */}
+          <path
+            d="M 278 960 C 218 1095, 255 1230, 392 1218"
+            fill="none"
+            stroke="#2B5261"
+            strokeWidth="84"
+            strokeLinecap="round"
+          />
+          <circle cx="406" cy="1215" r="44" fill="#FFD6A5" />
+
+          <path
+            d="M 802 960 C 862 1105, 818 1255, 672 1245"
+            fill="none"
+            stroke="#1A3242"
+            strokeWidth="84"
+            strokeLinecap="round"
+          />
+          <circle cx="658" cy="1242" r="44" fill="#E9A178" />
         </g>
 
-        {/* Tulang rusuk kertas membelah secara paralaks saat kamera menyelam */}
-        <g opacity={1 - diveProgress * 0.9}>
-          {[298, 354, 410, 466].map((ry, idx) => (
-            <g key={idx}>
-              <path
-                d={`M ${250 - ribsSpread} ${ry} Q ${335 - ribsSpread} ${ry - 18}, ${408 - ribsSpread} ${ry + 12}`}
-                fill="none"
-                stroke="#384A7A"
-                strokeWidth="16"
-                strokeLinecap="round"
-                opacity="0.62"
-              />
-              <path
-                d={`M ${650 + ribsSpread} ${ry} Q ${565 + ribsSpread} ${ry - 18}, ${492 + ribsSpread} ${ry + 12}`}
-                fill="none"
-                stroke="#384A7A"
-                strokeWidth="16"
-                strokeLinecap="round"
-                opacity="0.62"
-              />
+        {/* JENDELA X-RAY MELINGKAR DI DADA & ULU HATI */}
+        <circle cx="540" cy="1065" r="252" fill="rgba(255, 209, 102, 0.28)" />
+        <circle cx="540" cy="1065" r="236" fill="#1B0A2E" stroke="#FFD166" strokeWidth="10" />
+
+        <g clipPath="url(#k1XrayWindow)">
+          <circle cx="540" cy="1065" r="228" fill="#230E3D" />
+          {[940, 995, 1050].map((ry, i) => (
+            <g key={i} opacity="0.34">
+              <path d={`M 330 ${ry} Q 430 ${ry - 16}, 495 ${ry + 10}`} fill="none" stroke="#9D4EDD" strokeWidth="14" strokeLinecap="round" />
+              <path d={`M 750 ${ry} Q 650 ${ry - 16}, 585 ${ry + 10}`} fill="none" stroke="#9D4EDD" strokeWidth="14" strokeLinecap="round" />
             </g>
           ))}
+          <path d="M 310 1135 Q 540 1085, 770 1135" fill="none" stroke="#7B2CBF" strokeWidth="8" strokeDasharray="12 10" />
+
+          <g transform={`translate(565 1015) scale(${beat}) translate(-565 -1015)`}>
+            <path
+              d="M 532 932 C 482 936, 464 984, 476 1036 C 488 1094, 548 1126, 610 1130 C 648 1128, 672 1084, 666 1030 C 660 968, 612 922, 566 940 C 550 930, 542 932, 532 932 Z"
+              fill="#FF4D6D"
+            />
+            <path
+              d="M 532 932 C 482 936, 464 984, 476 1036 C 488 1082, 526 1110, 566 1122 C 538 1086, 532 1032, 540 976 Z"
+              fill="#FF8FA3"
+              opacity="0.45"
+            />
+          </g>
+
+          <path
+            d="M 526 1142 C 484 1152, 464 1192, 476 1236 C 490 1282, 558 1300, 616 1278 L 625 1205 C 588 1212, 562 1192, 565 1145 Z"
+            fill="#F59E0B"
+            opacity="0.78"
+          />
+          <circle
+            cx="545"
+            cy="1182"
+            r={22 + pulse * 86}
+            fill="none"
+            stroke="#FF4D6D"
+            strokeWidth="7"
+            opacity={1 - pulse}
+          />
+          <circle cx="545" cy="1182" r="24" fill="#FFD166" />
         </g>
 
         {/* Tetesan keringat dingin */}
         {sweats.map((s, i) => {
-          const p = (t * 0.58 + s.off) % 1;
-          const sy = 190 + p * 125;
-          const op = p < 0.15 ? p / 0.15 : p > 0.8 ? (1 - p) / 0.2 : 0.9;
+          const p = (t * 0.65 + s.off) % 1;
+          const sy = s.baseY + p * 115;
+          const op = p < 0.15 ? p / 0.15 : p > 0.78 ? (1 - p) / 0.22 : 0.95;
           return (
             <g
               key={i}
               transform={`translate(${s.x} ${sy}) scale(${s.s})`}
-              opacity={op * (1 - diveProgress)}
+              opacity={op * (1 - dive12)}
             >
               <path
-                d="M 0 -16 C 10 -2, 13 6, 13 12 A 13 13 0 1 1 -13 12 C -13 6, -10 -2, 0 -16 Z"
+                d="M 0 -18 C 11 -2, 15 7, 15 14 A 15 15 0 1 1 -15 14 C -15 7, -11 -2, 0 -18 Z"
                 fill="#4CC9F0"
               />
-              <circle cx="-4" cy="10" r="3.5" fill="#E0F7FF" />
+              <circle cx="-5" cy="11" r="4" fill="#FFFFFF" />
             </g>
           );
         })}
 
-        {/* Pita monitor EKG berjalan kontinu */}
-        <g opacity={1 - diveProgress}>
-          <rect
-            x="220"
-            y="718"
-            width="460"
-            height="58"
-            rx="18"
-            fill="#0B1124"
-            stroke="#2D3D68"
-            strokeWidth="2.5"
-          />
-          <g clipPath="url(#pjEkgClip)">
-            {[0, 1, 2].map((k) => {
-              const ox = 230 + k * 220 - ekgShift;
+        {/* Monitor EKG bersih */}
+        <g opacity={1 - dive12}>
+          <rect x="218" y="1346" width="644" height="74" rx="22" fill="#160A26" stroke="#FFD166" strokeWidth="4" />
+          <g clipPath="url(#k1EkgClip)">
+            {[0, 1, 2, 3].map((k) => {
+              const ox = 210 + k * 240 - ekgShift;
               return (
                 <path
                   key={k}
-                  d={`M ${ox} 748 L ${ox + 68} 748 L ${ox + 82} 736 L ${ox + 94} 758 L ${ox + 108} 726 L ${ox + 122} 768 L ${ox + 136} 748 L ${ox + 220} 748`}
+                  d={`M ${ox} 1384 L ${ox + 72} 1384 L ${ox + 88} 1368 L ${ox + 102} 1398 L ${ox + 118} 1356 L ${ox + 134} 1408 L ${ox + 148} 1384 L ${ox + 240} 1384`}
                   fill="none"
-                  stroke="#FF4D6D"
-                  strokeWidth="4.5"
+                  stroke="#06D6A0"
+                  strokeWidth="5.5"
                   strokeLinecap="round"
                   strokeLinejoin="round"
                 />
@@ -426,23 +480,29 @@ const TorsoPaperCutLayer: React.FC<{
           </g>
         </g>
 
-        <PaperFlag
-          x={520}
-          y={365}
-          tx={720}
-          ty={275}
+        <SparkleStar x={210} y={540} size={22} color="#FFF3B0" t={t} phase={0.3} />
+        <SparkleStar x={870} y={620} size={26} color="#FFD166" t={t} phase={1.7} />
+        <SparkleStar x={180} y={1240} size={18} color="#4CC9F0" t={t} phase={2.9} />
+
+        <KurzTag
+          px={610}
+          py={985}
+          lx={885}
+          ly={870}
           label="OTOT JANTUNG"
-          color="#FF5C77"
-          opacity={calloutOp * (1 - diveProgress)}
+          bg="#FF5C77"
+          fg="#FFFFFF"
+          opacity={calloutOp}
         />
-        <PaperFlag
-          x={458}
-          y={562}
-          tx={195}
-          ty={565}
+        <KurzTag
+          px={545}
+          py={1182}
+          lx={210}
+          ly={1175}
           label="NYERI ULU HATI"
-          color="#FFD166"
-          opacity={calloutOp * (1 - diveProgress)}
+          bg="#FFD166"
+          fg="#160A26"
+          opacity={calloutOp}
         />
       </g>
     </svg>
@@ -450,351 +510,343 @@ const TorsoPaperCutLayer: React.FC<{
 };
 
 // ---------------------------------------------------------------------------
-// ACT 2: JANTUNG ANATOMIS FLAT PAPER-CUT 2.5D + ARTERI KORONER
+// ACT 2 (FULL-BLEED 1080x1920): JANTUNG UNGU ELEKTRIK & SUMBATAN KORONER
 // ---------------------------------------------------------------------------
-const MacroHeartPaperLayer: React.FC<{
+const Act2MacroHeartFullBleed: React.FC<{
   t: number;
-  enterProgress: number;
-  tunnelDiveProgress: number;
-  ischemiaProgress: number;
-  opacity: number;
-  calloutOp: number;
-}> = ({
-  t,
-  enterProgress,
-  tunnelDiveProgress,
-  ischemiaProgress,
-  opacity,
-  calloutOp,
-}) => {
-  if (opacity <= 0.01) return null;
+  actSec: number;
+  actDur: number;
+  irisIn: number;
+  lensToTunnel: number;
+}> = ({ t, actSec, actDur, irisIn, lensToTunnel }) => {
+  if (irisIn <= 0.01) return null;
 
-  const baseScale = lerp(0.76, 1.06, enterProgress);
-  const diveScale = lerp(baseScale, 4.6, tunnelDiveProgress);
-  const camFocusX = lerp(450, 488, tunnelDiveProgress);
-  const camFocusY = lerp(450, 502, tunnelDiveProgress);
-  const driftX = Math.sin(t * 0.8) * 6 * (1 - tunnelDiveProgress);
-  const driftY = Math.cos(t * 0.65) * 6 * (1 - tunnelDiveProgress);
+  const beat = getHeartbeatScale(t, 1 - clamp(actSec / actDur, 0, 1) * 0.35);
+  const ischemia = smootherstep(clamp(actSec / Math.max(2.5, actDur * 0.85), 0, 1));
+  const alarmRing = (t * 1.2) % 1;
+  const calloutOp = smootherstep(clamp((actSec - 0.3) / 0.8, 0, 1)) * (1 - lensToTunnel);
 
-  const beat = getHeartbeatScale(t, 1 - ischemiaProgress * 0.35);
-  const alarmRing = (t * 1.15) % 1;
+  const camZoom = lerp(1.0, 1.55, lensToTunnel);
+  const camFocusX = lerp(540, 598, lensToTunnel);
+  const camFocusY = lerp(960, 995, lensToTunnel);
+  const driftY = Math.sin(t * 1.1) * 8 * (1 - lensToTunnel);
+  const irisR = lerp(20, 1450, irisIn);
 
   const o2Dots = [0, 1, 2, 3, 4].map((i) => {
-    const p = (t * 0.72 + i * 0.2) % 1;
-    const x = 442 + p * 46 + Math.sin(p * Math.PI) * 14;
-    const y = 315 + p * 184;
+    const p = (t * 0.78 + i * 0.2) % 1;
+    const x = 536 + p * 62 + Math.sin(p * Math.PI) * 18;
+    const y = 735 + p * 255;
     return { x, y, op: p > 0.9 ? 0.3 : 1.0 };
   });
 
   return (
     <svg
-      viewBox="0 0 900 900"
-      style={{
-        position: "absolute",
-        inset: 0,
-        width: "100%",
-        height: "100%",
-        opacity,
-      }}
+      viewBox="0 0 1080 1920"
+      style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }}
     >
       <defs>
-        <linearGradient id="pjHeartLight" x1="15%" y1="10%" x2="85%" y2="90%">
+        <clipPath id="k2Iris">
+          <circle cx="540" cy="1065" r={irisR} />
+        </clipPath>
+        <radialGradient id="k2Bg" cx="50%" cy="50%" r="70%">
+          <stop offset="0%" stopColor="#6A1B78" />
+          <stop offset="52%" stopColor="#320E4E" />
+          <stop offset="100%" stopColor="#140726" />
+        </radialGradient>
+        <linearGradient id="k2HeartLight" x1="15%" y1="10%" x2="85%" y2="90%">
           <stop offset="0%" stopColor="#FF5D7A" />
-          <stop offset="55%" stopColor="#DC264B" />
-          <stop offset="100%" stopColor="#9E1938" />
+          <stop offset="55%" stopColor="#E6214D" />
+          <stop offset="100%" stopColor="#A4133C" />
         </linearGradient>
-        <linearGradient id="pjHeartDark" x1="0%" y1="0%" x2="100%" y2="100%">
-          <stop offset="0%" stopColor="#B81D40" />
-          <stop offset="100%" stopColor="#6B0F28" />
-        </linearGradient>
-        <linearGradient id="pjAortaMain" x1="0%" y1="0%" x2="100%" y2="100%">
+        <linearGradient id="k2Aorta" x1="0%" y1="0%" x2="100%" y2="100%">
           <stop offset="0%" stopColor="#FF758F" />
-          <stop offset="100%" stopColor="#B91C3B" />
+          <stop offset="100%" stopColor="#C9184A" />
         </linearGradient>
-        <linearGradient id="pjVenaMain" x1="0%" y1="0%" x2="100%" y2="0%">
+        <linearGradient id="k2Vena" x1="0%" y1="0%" x2="100%" y2="0%">
           <stop offset="0%" stopColor="#4CC9F0" />
-          <stop offset="100%" stopColor="#2563EB" />
+          <stop offset="100%" stopColor="#3A86FF" />
         </linearGradient>
-        <clipPath id="pjHeartBodyClip">
-          <path d="M 358 292 C 276 298, 232 384, 248 488 C 266 606, 366 694, 502 724 C 554 736, 602 706, 624 648 C 664 548, 658 408, 598 328 C 560 280, 498 274, 446 292 C 414 278, 384 288, 358 292 Z" />
+        <clipPath id="k2HeartClip">
+          <path d="M 414 704 C 304 712, 246 828, 268 968 C 292 1128, 428 1246, 612 1286 C 682 1302, 748 1262, 778 1184 C 832 1048, 824 860, 742 752 C 690 688, 606 680, 536 704 C 492 686, 450 698, 414 704 Z" />
         </clipPath>
       </defs>
 
-      <g
-        transform={`translate(${450 + driftX} ${450 + driftY}) scale(${diveScale}) translate(${-camFocusX} ${-camFocusY})`}
-      >
-        <circle cx="450" cy="465" r="335" fill="rgba(255, 77, 109, 0.09)" />
-        <circle cx="450" cy="465" r="275" fill="rgba(255, 77, 109, 0.07)" />
+      <g clipPath="url(#k2Iris)">
+        <rect x="0" y="0" width="1080" height="1920" fill="url(#k2Bg)" />
+        <SunburstRays
+          cx={540}
+          cy={970}
+          radius={1300}
+          color="#F72585"
+          opacity={0.14}
+          rotDeg={-t * 6}
+          rayCount={12}
+        />
 
-        <g transform={`translate(450 480) scale(${beat}) translate(-450 -480)`}>
-          {/* Vena Kava Superior */}
-          <rect x="314" y="156" width="58" height="170" rx="18" fill="rgba(5, 8, 20, 0.45)" transform="translate(10 12)" />
-          <rect x="314" y="156" width="58" height="170" rx="18" fill="url(#pjVenaMain)" />
-          <rect x="314" y="156" width="24" height="170" rx="12" fill="#72EFDD" opacity="0.28" />
+        <circle cx="140" cy="480" r="240" fill="#4C1D95" opacity="0.24" />
+        <circle cx="960" cy="1420" r="290" fill="#5B21B6" opacity="0.22" />
 
-          {/* 3 Cabang Arteri Atas Aorta */}
-          <path d="M 432 162 L 432 108 M 474 148 L 474 96 M 516 162 L 516 112" stroke="#D9264B" strokeWidth="26" strokeLinecap="round" />
-          <path d="M 426 162 L 426 108 M 468 148 L 468 96 M 510 162 L 510 112" stroke="#FF8FA3" strokeWidth="8" strokeLinecap="round" opacity="0.45" />
+        <g
+          transform={`translate(540 ${960 + driftY}) scale(${camZoom}) translate(${-camFocusX} ${-camFocusY})`}
+        >
+          <circle cx="540" cy="985" r="415" fill="rgba(255, 77, 109, 0.14)" />
+          <circle cx="540" cy="985" r="340" fill="rgba(255, 77, 109, 0.12)" />
 
-          {/* Lengkung Aorta */}
-          <path
-            d="M 412 296 L 412 204 C 412 128, 542 128, 542 208 L 542 302 L 490 302 L 490 212 C 490 180, 464 180, 464 212 L 464 296 Z"
-            fill="rgba(5, 8, 20, 0.45)"
-            transform="translate(10 12)"
-          />
-          <path
-            d="M 412 296 L 412 204 C 412 128, 542 128, 542 208 L 542 302 L 490 302 L 490 212 C 490 180, 464 180, 464 212 L 464 296 Z"
-            fill="url(#pjAortaMain)"
-          />
+          <g transform={`translate(540 985) scale(${beat}) translate(-540 -985)`}>
+            <rect x="358" y="518" width="78" height="232" rx="26" fill="rgba(10, 4, 24, 0.45)" transform="translate(14 16)" />
+            <rect x="358" y="518" width="78" height="232" rx="26" fill="url(#k2Vena)" />
+            <rect x="358" y="518" width="32" height="232" rx="16" fill="#90E0EF" opacity="0.35" />
 
-          {/* Arteri Pulmonalis */}
-          <path
-            d="M 454 310 C 482 246, 554 230, 624 242 L 624 290 C 572 280, 526 296, 506 336 Z"
-            fill="url(#pjVenaMain)"
-          />
+            <path d="M 518 525 L 518 450 M 574 505 L 574 434 M 630 525 L 630 456" stroke="#E6214D" strokeWidth="34" strokeLinecap="round" />
+            <path d="M 510 525 L 510 450 M 566 505 L 566 434 M 622 525 L 622 456" stroke="#FF8FA3" strokeWidth="10" strokeLinecap="round" opacity="0.5" />
 
-          {/* Bayangan datar otot jantung */}
-          <path
-            d="M 358 292 C 276 298, 232 384, 248 488 C 266 606, 366 694, 502 724 C 554 736, 602 706, 624 648 C 664 548, 658 408, 598 328 C 560 280, 498 274, 446 292 C 414 278, 384 288, 358 292 Z"
-            fill="rgba(4, 7, 18, 0.52)"
-            transform="translate(16 18)"
-          />
-
-          {/* Badan Jantung Utama Lineless */}
-          <path
-            d="M 358 292 C 276 298, 232 384, 248 488 C 266 606, 366 694, 502 724 C 554 736, 602 706, 624 648 C 664 548, 658 408, 598 328 C 560 280, 498 274, 446 292 C 414 278, 384 288, 358 292 Z"
-            fill="url(#pjHeartLight)"
-          />
-
-          {/* Split-Shading & Zona Iskemia */}
-          <g clipPath="url(#pjHeartBodyClip)">
             <path
-              d="M 475 260 C 530 375, 535 535, 445 745 L 700 745 L 700 260 Z"
-              fill="url(#pjHeartDark)"
-              opacity="0.58"
+              d="M 490 710 L 490 584 C 490 480, 666 480, 666 590 L 666 718 L 596 718 L 596 596 C 596 552, 560 552, 560 596 L 560 710 Z"
+              fill="rgba(10, 4, 24, 0.45)"
+              transform="translate(14 16)"
             />
             <path
-              d="M 278 355 C 258 428, 272 518, 326 588 C 296 510, 292 428, 314 358 Z"
-              fill="#FF9EB1"
-              opacity="0.34"
+              d="M 490 710 L 490 584 C 490 480, 666 480, 666 590 L 666 718 L 596 718 L 596 596 C 596 552, 560 552, 560 596 L 560 710 Z"
+              fill="url(#k2Aorta)"
             />
+
             <path
-              d="M 378 552 C 435 536, 540 548, 614 602 C 594 686, 542 732, 496 728 C 415 708, 368 640, 378 552 Z"
-              fill="#4338CA"
-              opacity={0.18 + ischemiaProgress * 0.68}
+              d="M 548 728 C 586 642, 684 620, 778 636 L 778 702 C 708 688, 646 710, 618 764 Z"
+              fill="url(#k2Vena)"
             />
+
             <path
-              d="M 420 595 C 468 585, 538 598, 585 636 C 566 692, 526 720, 488 716 C 438 702, 412 652, 420 595 Z"
-              fill="#312E81"
-              opacity={0.12 + ischemiaProgress * 0.62}
+              d="M 414 704 C 304 712, 246 828, 268 968 C 292 1128, 428 1246, 612 1286 C 682 1302, 748 1262, 778 1184 C 832 1048, 824 860, 742 752 C 690 688, 606 680, 536 704 C 492 686, 450 698, 414 704 Z"
+              fill="rgba(10, 4, 24, 0.52)"
+              transform="translate(22 24)"
             />
+
+            <path
+              d="M 414 704 C 304 712, 246 828, 268 968 C 292 1128, 428 1246, 612 1286 C 682 1302, 748 1262, 778 1184 C 832 1048, 824 860, 742 752 C 690 688, 606 680, 536 704 C 492 686, 450 698, 414 704 Z"
+              fill="url(#k2HeartLight)"
+            />
+
+            <g clipPath="url(#k2HeartClip)">
+              <path d="M 575 660 C 648 815, 655 1030, 535 1315 L 880 1315 L 880 660 Z" fill="#800F2F" opacity="0.56" />
+              <path d="M 308 790 C 282 888, 300 1010, 374 1105 C 332 998, 326 888, 356 794 Z" fill="#FFB3C1" opacity="0.42" />
+              <path
+                d="M 442 1055 C 520 1034, 662 1050, 764 1122 C 736 1236, 666 1298, 604 1292 C 494 1265, 430 1174, 442 1055 Z"
+                fill="#3730A3"
+                opacity={0.22 + ischemia * 0.68}
+              />
+              <path
+                d="M 500 1112 C 566 1098, 660 1116, 724 1168 C 698 1244, 644 1282, 594 1276 C 526 1258, 490 1190, 500 1112 Z"
+                fill="#1E1B4B"
+                opacity={0.14 + ischemia * 0.65}
+              />
+            </g>
+
+            <path d="M 544 742 C 554 840, 584 922, 606 1002" fill="none" stroke="rgba(45, 5, 22, 0.45)" strokeWidth="22" strokeLinecap="round" />
+            <path d="M 536 735 C 546 834, 576 916, 598 995" fill="none" stroke="#FFD166" strokeWidth="20" strokeLinecap="round" />
+            <path d="M 536 735 C 546 834, 576 916, 598 995" fill="none" stroke="#FFFBEB" strokeWidth="6" strokeLinecap="round" />
+            <path d="M 598 995 C 628 1072, 658 1152, 646 1238" fill="none" stroke="#94A3B8" strokeWidth="15" strokeLinecap="round" strokeDasharray="14 12" />
+            <path d="M 570 862 C 640 886, 702 940, 740 1016" fill="none" stroke="#FF8FA3" strokeWidth="12" strokeLinecap="round" opacity="0.88" />
+            <path d="M 536 744 C 458 790, 396 866, 368 974 C 358 1030, 384 1090, 442 1144" fill="none" stroke="#FF8FA3" strokeWidth="12" strokeLinecap="round" opacity="0.88" />
+
+            {o2Dots.map((d, idx) => (
+              <g key={idx} opacity={d.op}>
+                <circle cx={d.x} cy={d.y} r="12" fill="#4CC9F0" />
+                <circle cx={d.x - 3} cy={d.y - 3} r="4" fill="#FFFFFF" />
+              </g>
+            ))}
+
+            <circle cx="598" cy="995" r={26 + alarmRing * 56} fill="none" stroke="#FFD166" strokeWidth="6" opacity={1 - alarmRing} />
+            <circle cx="598" cy="995" r="28" fill="#FFD166" />
+            <circle cx="598" cy="995" r="16" fill="#D90429" />
           </g>
 
-          {/* Cabang Arteri Koroner */}
-          <path d="M 442 315 C 450 388, 472 448, 488 502" fill="none" stroke="#FFD166" strokeWidth="15" strokeLinecap="round" />
-          <path d="M 442 315 C 450 388, 472 448, 488 502" fill="none" stroke="#FFF3B0" strokeWidth="5" strokeLinecap="round" />
-          <path d="M 488 502 C 510 558, 532 618, 524 682" fill="none" stroke="#64748B" strokeWidth="12" strokeLinecap="round" strokeDasharray="12 10" />
-          <path d="M 468 408 C 520 426, 566 466, 594 522" fill="none" stroke="#FF8FA3" strokeWidth="9" strokeLinecap="round" opacity="0.85" />
-          <path d="M 442 322 C 384 356, 338 412, 318 492 C 310 534, 330 578, 372 618" fill="none" stroke="#FF8FA3" strokeWidth="9" strokeLinecap="round" opacity="0.85" />
+          <SparkleStar x={180} y={760} size={22} color="#FFD166" t={t} phase={0.5} />
+          <SparkleStar x={910} y={840} size={26} color="#FF8FA3" t={t} phase={1.9} />
+          <SparkleStar x={210} y={1340} size={20} color="#4CC9F0" t={t} phase={3.1} />
 
-          {o2Dots.map((d, idx) => (
-            <g key={idx} opacity={d.op}>
-              <circle cx={d.x} cy={d.y} r="9" fill="#4CC9F0" />
-              <circle cx={d.x - 2} cy={d.y - 2} r="3" fill="#FFFFFF" />
-            </g>
-          ))}
-
-          {/* Titik Sumbatan (Portal selam ke Act 3) */}
-          <circle
-            cx="488"
-            cy="502"
-            r={20 + alarmRing * 42}
-            fill="none"
-            stroke="#FFD166"
-            strokeWidth="4.5"
-            opacity={(1 - alarmRing) * (1 - tunnelDiveProgress)}
-          />
-          <circle cx="488" cy="502" r="22" fill="#FFD166" />
-          <circle cx="488" cy="502" r="13" fill="#D9264B" />
+          <KurzTag px={615} py={535} lx={865} ly={520} label="AORTA" bg="#FF8FA3" fg="#1E0B36" opacity={calloutOp} />
+          <KurzTag px={556} py={835} lx={215} ly={775} label="ARTERI KORONER" bg="#FFD166" fg="#1E0B36" opacity={calloutOp} />
+          <KurzTag px={624} py={995} lx={875} ly={995} label="SUMBATAN" bg="#FFD166" fg="#1E0B36" opacity={calloutOp} />
+          <KurzTag px={595} py={1215} lx={835} ly={1340} label="KURANG OKSIGEN" bg="#818CF8" fg="#FFFFFF" opacity={calloutOp} />
         </g>
 
-        <PaperFlag x={504} y={162} tx={725} ty={165} label="AORTA" color="#FF8FA3" opacity={calloutOp * (1 - tunnelDiveProgress)} />
-        <PaperFlag x={458} y={386} tx={168} ty={325} label="ARTERI KORONER" color="#FFD166" opacity={calloutOp * (1 - tunnelDiveProgress)} />
-        <PaperFlag x={505} y={502} tx={745} ty={485} label="TITIK SUMBATAN" color="#FFD166" opacity={calloutOp * (1 - tunnelDiveProgress)} />
-        <PaperFlag x={488} y={665} tx={700} ty={740} label="KURANG OKSIGEN" color="#818CF8" opacity={calloutOp * (1 - tunnelDiveProgress)} />
+        {irisIn > 0.02 && irisIn < 0.96 && (
+          <circle cx="540" cy="1065" r={irisR} fill="none" stroke="#FFF3B0" strokeWidth="16" />
+        )}
       </g>
     </svg>
   );
 };
 
 // ---------------------------------------------------------------------------
-// ACT 3 & ACT 4: TEROWONGAN ARTERI KORONER 2.5D (PLAK PECAH & GUMPALAN DARAH)
+// ACT 3 & ACT 4 (FULL-BLEED 1080x1920): ARTERI DIAGONAL -18° (PLAK & PECAH!)
 // ---------------------------------------------------------------------------
-const CoronaryTunnelPaperLayer: React.FC<{
+const Act34DiagonalArteryFullBleed: React.FC<{
   t: number;
   tunnelTime: number;
   ruptureTime: number;
   irisOpen: number;
   fps: number;
-  opacity: number;
-}> = ({ t, tunnelTime, ruptureTime, irisOpen, fps, opacity }) => {
-  if (opacity <= 0.01 || irisOpen <= 0.01) return null;
+}> = ({ t, tunnelTime, ruptureTime, irisOpen, fps }) => {
+  if (irisOpen <= 0.01) return null;
 
   const isRuptured = ruptureTime >= 0;
   const crackProg = isRuptured
     ? spring({
         frame: Math.round(ruptureTime * fps),
         fps,
-        config: { damping: 13, stiffness: 150 },
+        config: { damping: 12, stiffness: 165 },
       })
     : 0;
   const clotGrow = isRuptured
     ? spring({
-        frame: Math.max(0, Math.round((ruptureTime - 0.55) * fps)),
+        frame: Math.max(0, Math.round((ruptureTime - 0.5) * fps)),
         fps,
-        config: { damping: 14, stiffness: 82 },
+        config: { damping: 13, stiffness: 86 },
       })
     : 0;
 
   const shakeEnv =
-    isRuptured && ruptureTime < 0.5
-      ? Math.pow(1 - ruptureTime / 0.5, 2) * 5.5
+    isRuptured && ruptureTime < 0.48
+      ? Math.pow(1 - ruptureTime / 0.48, 2) * 8
       : 0;
-  const shakeX = Math.sin(t * 58) * shakeEnv;
-  const shakeY = Math.cos(t * 49) * shakeEnv;
+  const shakeX = Math.sin(t * 62) * shakeEnv;
+  const shakeY = Math.cos(t * 53) * shakeEnv;
 
-  const macroZoom = lerp(1.0, 1.13, clotGrow);
-  const panX = Math.sin(tunnelTime * 0.55) * 12;
-  const irisRadius = lerp(24, 720, irisOpen);
+  const camScale = lerp(1.0, 1.12, clotGrow);
+  const irisR = lerp(20, 1460, irisOpen);
 
   const midRbcs = [
-    { off: 0.04, baseY: 372, r: 44, spd: 0.24 },
-    { off: 0.24, baseY: 448, r: 40, spd: 0.21 },
-    { off: 0.46, baseY: 360, r: 46, spd: 0.26 },
-    { off: 0.68, baseY: 428, r: 38, spd: 0.22 },
-    { off: 0.86, baseY: 392, r: 42, spd: 0.25 },
+    { off: 0.03, baseY: 910, r: 58, spd: 0.25 },
+    { off: 0.21, baseY: 1020, r: 52, spd: 0.21 },
+    { off: 0.40, baseY: 880, r: 62, spd: 0.27 },
+    { off: 0.59, baseY: 990, r: 50, spd: 0.23 },
+    { off: 0.77, baseY: 935, r: 56, spd: 0.26 },
+    { off: 0.92, baseY: 1055, r: 48, spd: 0.22 },
   ];
 
   const fgRbcs = [
-    { off: 0.15, baseY: 332, s: 1.25, spd: 0.34 },
-    { off: 0.62, baseY: 505, s: 1.18, spd: 0.31 },
+    { off: 0.14, baseY: 840, s: 1.38, spd: 0.36 },
+    { off: 0.64, baseY: 1110, s: 1.28, spd: 0.32 },
   ];
 
   const sparks = [
-    { dx: -48, dy: -75 },
-    { dx: -16, dy: -98 },
-    { dx: 24, dy: -88 },
-    { dx: 54, dy: -66 },
-    { dx: -28, dy: -52 },
+    { dx: -72, dy: -108 },
+    { dx: -22, dy: -145 },
+    { dx: 36, dy: -130 },
+    { dx: 82, dy: -96 },
+    { dx: -44, dy: -74 },
+    { dx: 48, dy: -66 },
   ];
 
-  const calloutPlaqueOp = clamp(irisOpen * 1.4 - 0.3, 0, 1) * (1 - clotGrow * 0.2);
-  const calloutClotOp = clamp(clotGrow * 1.3 - 0.2, 0, 1);
+  const plaqueLabelOp = smootherstep(clamp((irisOpen - 0.55) / 0.45, 0, 1));
+  const clotLabelOp = smootherstep(clamp((clotGrow - 0.25) / 0.6, 0, 1));
 
   return (
     <svg
-      viewBox="0 0 900 900"
-      style={{
-        position: "absolute",
-        inset: 0,
-        width: "100%",
-        height: "100%",
-        opacity,
-      }}
+      viewBox="0 0 1080 1920"
+      style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }}
     >
       <defs>
-        <clipPath id="pjTunnelIris">
-          <circle cx="450" cy="450" r={irisRadius} />
+        <clipPath id="k3Iris">
+          <circle cx="598" cy="995" r={irisR} />
         </clipPath>
-        <clipPath id="pjVesselInner">
-          <rect x="0" y="295" width="900" height="310" />
-        </clipPath>
-        <linearGradient id="pjWallTop" x1="0%" y1="0%" x2="0%" y2="100%">
-          <stop offset="0%" stopColor="#9E1938" />
-          <stop offset="65%" stopColor="#D9264B" />
-          <stop offset="100%" stopColor="#FF758F" />
+        <linearGradient id="k3BgTissue" x1="0%" y1="0%" x2="100%" y2="100%">
+          <stop offset="0%" stopColor="#800F2F" />
+          <stop offset="55%" stopColor="#4A0820" />
+          <stop offset="100%" stopColor="#1D0516" />
         </linearGradient>
-        <linearGradient id="pjWallBot" x1="0%" y1="0%" x2="0%" y2="100%">
-          <stop offset="0%" stopColor="#FF758F" />
-          <stop offset="35%" stopColor="#D9264B" />
-          <stop offset="100%" stopColor="#9E1938" />
+        <linearGradient id="k3WallTop" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stopColor="#A4133C" />
+          <stop offset="65%" stopColor="#E6214D" />
+          <stop offset="100%" stopColor="#FF8FA3" />
         </linearGradient>
-        <linearGradient id="pjLumenBg" x1="0%" y1="0%" x2="100%" y2="0%">
-          <stop offset="0%" stopColor="#5C0E22" />
-          <stop offset="56%" stopColor="#3B0A1A" />
-          <stop offset="100%" stopColor={clotGrow > 0.4 ? "#16142B" : "#4A0C20"} />
+        <linearGradient id="k3WallBot" x1="0%" y1="0%" x2="0%" y2="100%">
+          <stop offset="0%" stopColor="#FF8FA3" />
+          <stop offset="35%" stopColor="#E6214D" />
+          <stop offset="100%" stopColor="#A4133C" />
         </linearGradient>
-        <linearGradient id="pjPlaquePaper" x1="0%" y1="0%" x2="0%" y2="100%">
+        <linearGradient id="k3Lumen" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" stopColor="#660721" />
+          <stop offset="55%" stopColor="#420619" />
+          <stop offset="100%" stopColor={clotGrow > 0.35 ? "#14112B" : "#54071E"} />
+        </linearGradient>
+        <linearGradient id="k3Plaque" x1="0%" y1="0%" x2="0%" y2="100%">
           <stop offset="0%" stopColor="#FFE066" />
-          <stop offset="60%" stopColor="#F59E0B" />
+          <stop offset="58%" stopColor="#F59E0B" />
           <stop offset="100%" stopColor="#B45309" />
         </linearGradient>
-        <radialGradient id="pjClotPaper" cx="42%" cy="38%" r="65%">
-          <stop offset="0%" stopColor="#E11D48" />
-          <stop offset="58%" stopColor="#881337" />
+        <radialGradient id="k3Clot" cx="42%" cy="38%" r="65%">
+          <stop offset="0%" stopColor="#F43F5E" />
+          <stop offset="55%" stopColor="#9F1239" />
           <stop offset="100%" stopColor="#3B0718" />
         </radialGradient>
+        <clipPath id="k3LumenClip">
+          <rect x="-320" y="755" width="1760" height="450" />
+        </clipPath>
       </defs>
 
-      <g clipPath="url(#pjTunnelIris)">
-        <g
-          transform={`translate(${450 + shakeX + panX * 0.4} ${450 + shakeY}) scale(${macroZoom}) translate(-450 -450)`}
-        >
-          <rect x="-40" y="140" width="980" height="620" fill="#13091C" />
-          <rect x="-40" y="218" width="980" height="82" fill="url(#pjWallTop)" />
-          <rect x="-40" y="274" width="980" height="22" fill="#FF9EB1" opacity="0.45" />
-          <rect x="-40" y="295" width="980" height="310" fill="url(#pjLumenBg)" />
-          <rect x="-40" y="600" width="980" height="82" fill="url(#pjWallBot)" />
-          <rect x="-40" y="602" width="980" height="22" fill="#FF9EB1" opacity="0.45" />
+      <g clipPath="url(#k3Iris)">
+        <rect x="0" y="0" width="1080" height="1920" fill="url(#k3BgTissue)" />
+        <SunburstRays
+          cx={540}
+          cy={980}
+          radius={1300}
+          color="#FF4D6D"
+          opacity={0.12}
+          rotDeg={tunnelTime * 5}
+          rayCount={12}
+        />
 
-          <g clipPath="url(#pjVesselInner)">
-            {[330, 410, 490, 560].map((ly, i) => {
-              const flowSpeed = lerp(220, 28, clotGrow);
-              const lx = ((t * flowSpeed + i * 240) % 1080) - 160;
+        {/* PANGGUNG ARTERI DIAGONAL -18° FULL-BLEED */}
+        <g
+          transform={`translate(${540 + shakeX} ${980 + shakeY}) scale(${camScale}) rotate(-18) translate(-540 -980)`}
+        >
+          <rect x="-320" y="615" width="1760" height="146" fill="url(#k3WallTop)" />
+          <rect x="-320" y="728" width="1760" height="32" fill="#FFB3C1" opacity="0.45" />
+          <rect x="-320" y="755" width="1760" height="450" fill="url(#k3Lumen)" />
+          <rect x="-320" y="1200" width="1760" height="146" fill="url(#k3WallBot)" />
+          <rect x="-320" y="1200" width="1760" height="32" fill="#FFB3C1" opacity="0.45" />
+
+          <g clipPath="url(#k3LumenClip)">
+            {[805, 920, 1035, 1140].map((ly, i) => {
+              const spd = lerp(310, 32, clotGrow);
+              const lx = ((t * spd + i * 320) % 1800) - 360;
               return (
-                <rect
-                  key={i}
-                  x={lx}
-                  y={ly}
-                  width="115"
-                  height="6"
-                  rx="3"
-                  fill="rgba(255, 190, 205, 0.16)"
-                />
+                <rect key={i} x={lx} y={ly} width="165" height="9" rx="4.5" fill="rgba(255, 200, 215, 0.16)" />
               );
             })}
 
-            {/* Plak Kolesterol Berlapis Kertas */}
+            {/* Plak Kolesterol Kuning Berlapis */}
             <path
-              d="M 248 612 C 302 482, 422 452, 526 488 C 588 510, 636 558, 665 612 Z"
-              fill="rgba(20, 5, 12, 0.45)"
-              transform="translate(12 -8)"
+              d="M 245 1218 C 315 1018, 488 972, 642 1026 C 735 1058, 804 1130, 845 1218 Z"
+              fill="rgba(22, 4, 14, 0.45)"
+              transform="translate(18 -10)"
             />
             <path
-              d="M 248 612 C 302 482, 422 452, 526 488 C 588 510, 636 558, 665 612 Z"
-              fill="url(#pjPlaquePaper)"
+              d="M 245 1218 C 315 1018, 488 972, 642 1026 C 735 1058, 804 1130, 845 1218 Z"
+              fill="url(#k3Plaque)"
             />
             <path
-              d="M 248 612 C 302 482, 422 452, 468 472 C 425 516, 408 564, 412 612 Z"
+              d="M 245 1218 C 315 1018, 488 972, 558 1002 C 495 1068, 472 1142, 476 1218 Z"
               fill="#FFF3B0"
-              opacity="0.34"
+              opacity="0.38"
             />
-            <circle cx="366" cy="548" r="18" fill="#FEF08A" opacity="0.72" />
-            <circle cx="436" cy="566" r="24" fill="#FDE047" opacity="0.65" />
-            <circle cx="516" cy="552" r="17" fill="#FEF08A" opacity="0.7" />
-            <circle cx="484" cy="516" r="12" fill="#FFFBEB" opacity="0.65" />
+            <circle cx="418" cy="1126" r="26" fill="#FEF08A" opacity="0.78" />
+            <circle cx="522" cy="1154" r="34" fill="#FDE047" opacity="0.68" />
+            <circle cx="642" cy="1132" r="24" fill="#FEF08A" opacity="0.72" />
+            <circle cx="592" cy="1076" r="18" fill="#FFFBEB" opacity="0.7" />
 
             {/* Selaput Fibrosa */}
-            <path d="M 262 595 C 312 488, 396 462, 444 468" fill="none" stroke="#FFFBEB" strokeWidth="7" strokeLinecap="round" opacity={1 - crackProg * 0.35} />
-            <path d="M 476 474 C 546 492, 608 538, 648 595" fill="none" stroke="#FFFBEB" strokeWidth="7" strokeLinecap="round" opacity={1 - crackProg * 0.35} />
+            <path d="M 268 1196 C 334 1032, 456 992, 526 1002" fill="none" stroke="#FFFBEB" strokeWidth="10" strokeLinecap="round" opacity={1 - crackProg * 0.35} />
+            <path d="M 572 1010 C 672 1036, 762 1106, 822 1196" fill="none" stroke="#FFFBEB" strokeWidth="10" strokeLinecap="round" opacity={1 - crackProg * 0.35} />
 
-            {/* Retakan Plak Pecah */}
             {crackProg > 0.02 && (
               <path
-                d="M 456 462 L 474 498 L 454 532 L 480 572"
+                d="M 544 996 L 568 1052 L 538 1102 L 576 1164"
                 fill="none"
                 stroke="#4C0519"
-                strokeWidth={3 + crackProg * 9}
+                strokeWidth={4 + crackProg * 12}
                 strokeLinecap="round"
                 strokeLinejoin="round"
                 opacity={crackProg}
@@ -803,397 +855,466 @@ const CoronaryTunnelPaperLayer: React.FC<{
 
             {crackProg > 0.05 &&
               sparks.map((sp, i) => {
-                const burst = clamp(crackProg * 1.2, 0, 1);
+                const burst = clamp(crackProg * 1.25, 0, 1);
                 return (
                   <circle
                     key={i}
-                    cx={462 + sp.dx * burst}
-                    cy={466 + sp.dy * burst}
-                    r={6.5 * (1 - clotGrow * 0.5)}
+                    cx={552 + sp.dx * burst}
+                    cy={1000 + sp.dy * burst}
+                    r={9 * (1 - clotGrow * 0.45)}
                     fill="#FFE066"
                     opacity={burst * (1 - clotGrow * 0.6)}
                   />
                 );
               })}
 
-            {/* Gumpalan Darah (Trombus) + Fibrin */}
+            {/* Gumpalan Darah (Trombus) + Jaring Fibrin */}
             {clotGrow > 0.02 && (
-              <g
-                transform={`translate(495 452) scale(${clotGrow}) translate(-495 -452)`}
-                opacity={clotGrow}
-              >
+              <g transform={`translate(585 980) scale(${clotGrow}) translate(-585 -980)`} opacity={clotGrow}>
                 <path
-                  d="M 382 470 C 386 364, 448 294, 534 295 C 602 296, 646 370, 622 486 C 588 524, 466 518, 382 470 Z"
-                  fill="rgba(12, 3, 10, 0.52)"
-                  transform="translate(14 8)"
+                  d="M 432 1008 C 438 852, 526 752, 650 754 C 748 756, 810 864, 776 1030 C 728 1086, 554 1076, 432 1008 Z"
+                  fill="rgba(12, 3, 12, 0.52)"
+                  transform="translate(20 12)"
                 />
                 <path
-                  d="M 382 470 C 386 364, 448 294, 534 295 C 602 296, 646 370, 622 486 C 588 524, 466 518, 382 470 Z"
-                  fill="url(#pjClotPaper)"
+                  d="M 432 1008 C 438 852, 526 752, 650 754 C 748 756, 810 864, 776 1030 C 728 1086, 554 1076, 432 1008 Z"
+                  fill="url(#k3Clot)"
                 />
                 <path
-                  d="M 412 442 C 418 368, 462 322, 520 322 C 482 358, 468 416, 476 472 Z"
+                  d="M 476 968 C 484 860, 548 794, 632 794 C 576 846, 556 930, 568 1010 Z"
                   fill="#FB7185"
-                  opacity="0.28"
+                  opacity="0.30"
                 />
                 <path
-                  d="M 408 422 L 592 346 M 426 342 L 598 448 M 488 310 L 528 492 M 418 468 L 574 318"
+                  d="M 470 938 L 732 828 M 496 822 L 742 976 M 586 776 L 642 1040 M 484 1004 L 708 788"
                   stroke="#FFE4E6"
-                  strokeWidth="5"
+                  strokeWidth="7"
                   strokeLinecap="round"
-                  opacity="0.78"
+                  opacity="0.82"
                 />
                 {[
-                  [456, 376, 11],
-                  [538, 356, 10],
-                  [562, 434, 12],
-                  [474, 456, 10],
-                  [512, 404, 9],
+                  [538, 872, 16],
+                  [656, 842, 14],
+                  [692, 956, 17],
+                  [564, 988, 14],
+                  [618, 912, 13],
                 ].map(([px, py, pr], i) => (
                   <circle key={i} cx={px} cy={py} r={pr} fill="#FFE066" />
                 ))}
               </g>
             )}
 
-            {/* Sel Darah Merah Lapis Tengah */}
             {midRbcs.map((r, i) => {
-              const freeX = ((r.off + t * r.spd) % 1.22 - 0.11) * 960;
+              const freeX = ((r.off + t * r.spd) % 1.25 - 0.12) * 1550 - 220;
               const squeezeLift =
-                freeX > 220 && freeX < 660
-                  ? Math.sin(((freeX - 220) / 440) * Math.PI) * 92
+                freeX > 200 && freeX < 860
+                  ? Math.sin(((freeX - 200) / 660) * Math.PI) * 140
                   : 0;
-              const freeY = Math.max(334, r.baseY - squeezeLift) + Math.sin(t * 2.8 + i) * 8;
+              const freeY = Math.max(820, r.baseY - squeezeLift) + Math.sin(t * 2.8 + i) * 10;
 
-              const blockedX = 115 + i * 52 + Math.sin(t * 4.5 + i * 1.3) * 8;
-              const blockedY = 352 + (i % 3) * 68 + Math.cos(t * 3.2 + i) * 7;
+              const blockedX = 35 + i * 62 + Math.sin(t * 4.8 + i * 1.3) * 10;
+              const blockedY = 850 + (i % 3) * 105 + Math.cos(t * 3.4 + i) * 9;
 
               const rx = lerp(freeX, blockedX, clotGrow);
               const ry = lerp(freeY, blockedY, clotGrow);
-              const rot = Math.sin(t * 2.4 + i) * 18;
+              const rot = Math.sin(t * 2.5 + i) * 20;
 
               return (
                 <g key={i} transform={`translate(${rx} ${ry}) rotate(${rot})`}>
-                  <ellipse cx="4" cy="6" rx={r.r} ry={r.r * 0.58} fill="rgba(15, 4, 10, 0.38)" />
+                  <ellipse cx="6" cy="9" rx={r.r} ry={r.r * 0.58} fill="rgba(16, 4, 12, 0.42)" />
                   <ellipse cx="0" cy="0" rx={r.r} ry={r.r * 0.58} fill="#FF4D6D" />
-                  <ellipse cx="-6" cy="-4" rx={r.r * 0.65} ry={r.r * 0.34} fill="#FF8FA3" opacity="0.4" />
-                  <ellipse cx="0" cy="0" rx={r.r * 0.48} ry={r.r * 0.24} fill="#9E1938" opacity="0.72" />
+                  <ellipse cx="-8" cy="-6" rx={r.r * 0.62} ry={r.r * 0.32} fill="#FFB3C1" opacity="0.45" />
+                  <ellipse cx="0" cy="0" rx={r.r * 0.46} ry={r.r * 0.22} fill="#9E1938" opacity="0.72" />
                 </g>
               );
             })}
 
-            {/* Panah tekanan darah sebelum plak pecah */}
             {!isRuptured && (
-              <g opacity={0.75 + Math.sin(t * 6) * 0.25}>
-                {[388, 456, 524].map((ax, idx) => (
-                  <g key={idx} transform={`translate(${ax} ${418 + Math.sin(t * 5 + idx) * 6})`}>
-                    <line x1="0" y1="-22" x2="0" y2="8" stroke="#FFD166" strokeWidth="5" strokeLinecap="round" />
-                    <polygon points="0,18 -10,4 10,4" fill="#FFD166" />
+              <g opacity={0.8 + Math.sin(t * 6.5) * 0.2}>
+                {[445, 545, 645].map((ax, idx) => (
+                  <g key={idx} transform={`translate(${ax} ${926 + Math.sin(t * 5.2 + idx) * 8})`}>
+                    <line x1="0" y1="-34" x2="0" y2="12" stroke="#FFD166" strokeWidth="8" strokeLinecap="round" />
+                    <polygon points="0,28 -15,6 15,6" fill="#FFD166" />
                   </g>
                 ))}
               </g>
             )}
 
-            {/* Lencana 0% ALIRAN */}
             {clotGrow > 0.35 && (
-              <g
-                transform={`translate(755 445) scale(${clamp((clotGrow - 0.35) / 0.65, 0, 1)})`}
-              >
-                <circle cx="0" cy="0" r="64" fill="#0F172A" stroke="#FF4D6D" strokeWidth="5" />
-                <text
-                  x="0"
-                  y="4"
-                  fill="#FF4D6D"
-                  fontSize="36"
-                  fontWeight="900"
-                  textAnchor="middle"
-                  fontFamily="Segoe UI, Inter, system-ui, sans-serif"
-                >
+              <g transform={`translate(935 975) rotate(18) scale(${clamp((clotGrow - 0.35) / 0.65, 0, 1)})`}>
+                <circle cx="0" cy="0" r="82" fill="#0F172A" stroke="#FF4D6D" strokeWidth="7" />
+                <text x="0" y="6" fill="#FF4D6D" fontSize="44" fontWeight="900" textAnchor="middle" fontFamily="Segoe UI, Inter, system-ui, sans-serif">
                   0%
                 </text>
-                <text
-                  x="0"
-                  y="30"
-                  fill="#FECDD3"
-                  fontSize="16"
-                  fontWeight="800"
-                  textAnchor="middle"
-                  fontFamily="Segoe UI, Inter, system-ui, sans-serif"
-                >
+                <text x="0" y="36" fill="#FECDD3" fontSize="19" fontWeight="800" textAnchor="middle" fontFamily="Segoe UI, Inter, system-ui, sans-serif">
                   ALIRAN
                 </text>
               </g>
             )}
 
-            {/* Sel Darah Merah Lapis Depan (1.45x Parallax) */}
             {fgRbcs.map((r, i) => {
-              const fx = ((r.off + t * r.spd * (1 - clotGrow * 0.75)) % 1.3 - 0.15) * 980;
-              const fy = r.baseY + Math.cos(t * 2.0 + i) * 14;
+              const fx = ((r.off + t * r.spd * (1 - clotGrow * 0.78)) % 1.32 - 0.16) * 1620 - 240;
+              const fy = r.baseY + Math.cos(t * 2.1 + i) * 18;
               return (
                 <g
                   key={i}
                   transform={`translate(${fx} ${fy}) scale(${r.s}) rotate(${Math.sin(t * 1.6 + i) * 14})`}
-                  opacity={0.32 * (1 - clotGrow * 0.7)}
+                  opacity={0.34 * (1 - clotGrow * 0.72)}
                 >
-                  <ellipse cx="0" cy="0" rx="54" ry="30" fill="#FF758F" />
-                  <ellipse cx="0" cy="0" rx="24" ry="12" fill="#B81D40" />
+                  <ellipse cx="0" cy="0" rx="68" ry="38" fill="#FF758F" />
+                  <ellipse cx="0" cy="0" rx="30" ry="15" fill="#B81D40" />
                 </g>
               );
             })}
           </g>
-
-          <PaperFlag x={420} y={548} tx={225} ty={730} label="PLAK KOLESTEROL" color="#FFD166" opacity={calloutPlaqueOp} />
-          <PaperFlag x={458} y={465} tx={220} ty={165} label={isRuptured ? "PLAK PECAH!" : "SELAPUT TIPIS"} color={isRuptured ? "#FB923C" : "#FFE066"} opacity={calloutPlaqueOp} />
-          <PaperFlag x={545} y={340} tx={665} ty={165} label="GUMPALAN DARAH" color="#FF4D6D" opacity={calloutClotOp} />
-          <PaperFlag x={755} y={508} tx={670} ty={730} label="TERSUMBAT TOTAL" color="#FF8FA3" opacity={calloutClotOp} />
         </g>
+
+        <SparkleStar x={155} y={640} size={22} color="#FFE066" t={t} phase={0.8} />
+        <SparkleStar x={910} y={1340} size={24} color="#FF8FA3" t={t} phase={2.2} />
+
+        <KurzTag px={510} py={1115} lx={260} ly={1380} label="PLAK KOLESTEROL" bg="#FFD166" fg="#1D0516" opacity={plaqueLabelOp} />
+        <KurzTag px={550} py={995} lx={255} ly={600} label={isRuptured ? "PLAK PECAH!" : "SELAPUT RAPUH"} bg={isRuptured ? "#FB923C" : "#FFE066"} fg="#1D0516" opacity={plaqueLabelOp} />
+        <KurzTag px={645} py={880} lx={815} ly={585} label="GUMPALAN DARAH" bg="#FF4D6D" fg="#FFFFFF" opacity={clotLabelOp} />
+        <KurzTag px={890} py={865} lx={825} ly={1360} label="TERSUMBAT TOTAL" bg="#FF8FA3" fg="#1D0516" opacity={clotLabelOp} />
+
+        {irisOpen > 0.02 && irisOpen < 0.96 && (
+          <circle cx="598" cy="995" r={irisR} fill="none" stroke="#FFD166" strokeWidth="18" />
+        )}
       </g>
     </svg>
   );
 };
 
 // ---------------------------------------------------------------------------
-// ACT 5: PETA SARAF JANTUNG BAWAH KE ULU HATI (REFERRED PAIN 2.5D)
+// ACT 5 (FULL-BLEED 1080x1920): PETA SARAF JANTUNG -> OTAK & NYERI ULU HATI
 // ---------------------------------------------------------------------------
-const NervePathwayPaperLayer: React.FC<{
+const Act5NerveMapFullBleed: React.FC<{
   t: number;
   actProgress: number;
-  opacity: number;
-}> = ({ t, actProgress, opacity }) => {
-  if (opacity <= 0.01) return null;
+  irisIn: number;
+}> = ({ t, actProgress, irisIn }) => {
+  if (irisIn <= 0.01) return null;
 
-  const craneScale = lerp(1.16, 1.0, smootherstep(clamp(actProgress * 1.4, 0, 1)));
-  const craneY = lerp(-42, 12, smootherstep(clamp(actProgress * 1.5, 0, 1)));
-  const pulse = (t * 1.1) % 1;
-  const calloutOp = smootherstep(clamp(actProgress * 3.5, 0, 1));
+  const irisR = lerp(20, 1460, irisIn);
+  const pulse = (t * 1.15) % 1;
+  const calloutOp = smootherstep(clamp((actProgress - 0.08) * 3.5, 0, 1));
+
+  const craneY = lerp(-75, 20, smootherstep(clamp(actProgress * 1.35, 0, 1)));
+  const craneScale = lerp(1.12, 1.0, smootherstep(clamp(actProgress * 1.35, 0, 1)));
 
   const impulsesUp = [0, 1, 2].map((i) => {
-    const p = (t * 0.82 + i * 0.33) % 1;
-    if (p < 0.44) {
-      const k = p / 0.44;
-      return { x: lerp(488, 316, k), y: lerp(446, 405, k) };
+    const p = (t * 0.85 + i * 0.33) % 1;
+    if (p < 0.42) {
+      const k = p / 0.42;
+      return { x: lerp(568, 336, k), y: lerp(995, 955, k) };
     }
-    const k = (p - 0.44) / 0.56;
-    return { x: 316, y: lerp(405, 118, k) };
+    const k = (p - 0.42) / 0.58;
+    return { x: 336, y: lerp(955, 520, k) };
   });
 
   const impulsesDown = [0, 1].map((i) => {
-    const p = (t * 0.82 + i * 0.5) % 1;
-    return { x: lerp(316, 482, p), y: lerp(405, 594, p) };
+    const p = (t * 0.85 + i * 0.5) % 1;
+    return { x: lerp(336, 560, p), y: lerp(955, 1185, p) };
   });
 
   return (
     <svg
-      viewBox="0 0 900 900"
-      style={{
-        position: "absolute",
-        inset: 0,
-        width: "100%",
-        height: "100%",
-        opacity,
-      }}
+      viewBox="0 0 1080 1920"
+      style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }}
     >
       <defs>
-        <linearGradient id="pjNerveTorso" x1="0%" y1="0%" x2="0%" y2="100%">
-          <stop offset="0%" stopColor="#1A2546" />
-          <stop offset="100%" stopColor="#0E152C" />
-        </linearGradient>
+        <clipPath id="k5Iris">
+          <circle cx="540" cy="960" r={irisR} />
+        </clipPath>
+        <radialGradient id="k5Bg" cx="50%" cy="42%" r="72%">
+          <stop offset="0%" stopColor="#1D4E89" />
+          <stop offset="56%" stopColor="#0E2A4F" />
+          <stop offset="100%" stopColor="#061229" />
+        </radialGradient>
       </defs>
 
-      <g
-        transform={`translate(450 ${450 + craneY}) scale(${craneScale}) translate(-450 -450)`}
-      >
-        <path
-          d="M 374 108 L 374 176 C 272 198, 206 254, 194 352 L 184 776 L 716 776 L 706 352 C 694 254, 628 198, 526 176 L 526 108 Z"
-          fill="url(#pjNerveTorso)"
-        />
-        <path
-          d="M 374 108 L 374 176 C 272 198, 206 254, 194 352 L 184 776 L 450 776 L 450 108 Z"
-          fill="#24325D"
-          opacity="0.45"
-        />
-
-        <rect x="308" y="128" width="16" height="512" rx="8" fill="#1D4ED8" opacity="0.55" />
-        <line x1="316" y1="128" x2="316" y2="632" stroke="#4CC9F0" strokeWidth="4" strokeDasharray="10 10" />
-        <polygon points="316,96 298,132 334,132" fill="#FFD166" />
-
-        <path d="M 226 492 Q 450 448, 674 492" fill="none" stroke="#475569" strokeWidth="6" strokeDasharray="12 8" />
-
-        {/* Jantung */}
-        <path
-          d="M 442 272 C 394 276, 376 328, 392 384 C 408 436, 464 468, 528 472 C 572 470, 598 424, 592 368 C 584 308, 532 264, 484 282 C 466 270, 454 272, 442 272 Z"
-          fill="#C81E4A"
-        />
-        <ellipse cx="492" cy="444" rx="58" ry="24" fill="#FFD166" opacity={0.55 + Math.sin(t * 7) * 0.35} />
-
-        {/* Lambung & Ulu Hati */}
-        <path
-          d="M 462 486 L 462 536 C 424 542, 398 582, 408 634 C 418 696, 488 728, 558 708 C 606 694, 630 648, 652 634 L 652 598 C 612 602, 582 632, 542 630 C 504 628, 494 590, 500 546 L 500 486 Z"
-          fill="#9D174D"
-        />
-        <path
-          d="M 462 486 L 462 536 C 424 542, 398 582, 408 634 C 418 696, 488 728, 520 718 C 482 692, 468 648, 474 592 Z"
-          fill="#F472B6"
-          opacity="0.28"
+      <g clipPath="url(#k5Iris)">
+        <rect x="0" y="0" width="1080" height="1920" fill="url(#k5Bg)" />
+        <SunburstRays
+          cx={336}
+          cy={500}
+          radius={1350}
+          color="#4CC9F0"
+          opacity={0.11}
+          rotDeg={t * 4}
+          rayCount={12}
         />
 
-        <circle cx="482" cy="594" r={24 + pulse * 74} fill="none" stroke="#FF4D6D" strokeWidth="6" opacity={1 - pulse} />
-        <circle cx="482" cy="594" r="32" fill="#FF4D6D" opacity="0.55" />
+        <g transform={`translate(540 ${960 + craneY}) scale(${craneScale}) translate(-540 -960)`}>
+          <path
+            d="M 435 585 L 435 660 C 275 688, 175 765, 158 900 L 138 1580 L 942 1580 L 922 900 C 905 765, 805 688, 645 660 L 645 585 Z"
+            fill="#13315C"
+          />
+          <path
+            d="M 435 585 L 435 660 C 275 688, 175 765, 158 900 L 138 1580 L 540 1580 L 540 585 Z"
+            fill="#1D4478"
+            opacity="0.52"
+          />
 
-        <path d="M 488 446 Q 402 428, 316 405" fill="none" stroke="#FFD166" strokeWidth="8" strokeLinecap="round" />
-        <path d="M 482 594 Q 394 516, 316 405" fill="none" stroke="#FF4D6D" strokeWidth="8" strokeLinecap="round" strokeDasharray="11 9" />
+          <circle cx="540" cy="495" r="138" fill="#13315C" />
+          <g transform="translate(540 490)">
+            <path
+              d="M -78 12 C -96 -42, -46 -86, 6 -78 C 58 -86, 98 -42, 82 14 C 92 48, 56 76, 12 66 C -34 78, -86 52, -78 12 Z"
+              fill="#FF758F"
+            />
+            <path
+              d="M -78 12 C -96 -42, -46 -86, 6 -78 L 6 66 C -34 78, -86 52, -78 12 Z"
+              fill="#FF9EB1"
+              opacity="0.55"
+            />
+            <circle cx="0" cy="0" r={72 + pulse * 55} fill="none" stroke="#FFD166" strokeWidth="5" opacity={(1 - pulse) * 0.8} />
+          </g>
 
-        <circle cx="316" cy="405" r={18 + Math.sin(t * 6.5) * 4} fill="#FFD166" />
-        <circle cx="316" cy="405" r="8" fill="#090D1E" />
+          <g transform={`translate(715 ${435 + Math.sin(t * 4) * 8})`}>
+            <circle cx="0" cy="0" r="36" fill="#FFD166" />
+            <text x="0" y="13" fill="#0E2A4F" fontSize="40" fontWeight="900" textAnchor="middle" fontFamily="Segoe UI, Inter, system-ui, sans-serif">
+              ?
+            </text>
+          </g>
 
-        {impulsesUp.map((pt, i) => (
-          <circle key={`up${i}`} cx={pt.x} cy={pt.y} r="10" fill="#FFF3B0" stroke="#F59E0B" strokeWidth="3" />
-        ))}
-        {impulsesDown.map((pt, i) => (
-          <circle key={`dn${i}`} cx={pt.x} cy={pt.y} r="10" fill="#FF4D6D" stroke="#FFE4E6" strokeWidth="3" />
-        ))}
+          <path d="M 336 1320 L 336 530 Q 336 495, 455 495" fill="none" stroke="#0284C7" strokeWidth="20" strokeLinecap="round" opacity="0.6" />
+          <path d="M 336 1320 L 336 530 Q 336 495, 455 495" fill="none" stroke="#7DD3FC" strokeWidth="5" strokeDasharray="12 10" />
 
-        <PaperFlag x={316} y={138} tx={168} ty={145} label="SINYAL KE OTAK" color="#4CC9F0" opacity={calloutOp} />
-        <PaperFlag x={526} y={420} tx={725} ty={335} label="JANTUNG BAWAH" color="#FFD166" opacity={calloutOp} />
-        <PaperFlag x={316} y={405} tx={148} ty={415} label="JALUR SARAF SAMA" color="#FFD166" opacity={calloutOp} />
-        <PaperFlag x={482} y={594} tx={722} ty={625} label="NYERI ULU HATI" color="#FF4D6D" opacity={calloutOp} />
+          <path d="M 215 1062 Q 540 1004, 865 1062" fill="none" stroke="#4CC9F0" strokeWidth="7" strokeDasharray="14 10" opacity="0.5" />
+
+          <path
+            d="M 505 764 C 440 770, 418 840, 440 916 C 460 986, 536 1028, 622 1034 C 680 1030, 716 968, 708 894 C 698 812, 628 754, 562 778 C 538 762, 522 764, 505 764 Z"
+            fill="#E6214D"
+          />
+          <ellipse cx="574" cy="996" rx="78" ry="32" fill="#FFD166" opacity={0.58 + Math.sin(t * 7) * 0.34} />
+
+          <path
+            d="M 532 1054 L 532 1118 C 482 1126, 448 1178, 462 1246 C 476 1328, 568 1372, 662 1344 C 724 1326, 756 1266, 786 1248 L 786 1200 C 734 1206, 694 1246, 642 1242 C 590 1240, 578 1190, 586 1132 L 586 1054 Z"
+            fill="#F59E0B"
+          />
+          <path
+            d="M 532 1054 L 532 1118 C 482 1126, 448 1178, 462 1246 C 476 1318, 545 1356, 602 1348 C 556 1314, 538 1258, 546 1188 Z"
+            fill="#FFE066"
+            opacity="0.35"
+          />
+
+          <circle cx="560" cy="1185" r={30 + pulse * 96} fill="none" stroke="#FF4D6D" strokeWidth="8" opacity={1 - pulse} />
+          <circle cx="560" cy="1185" r="38" fill="#FF4D6D" opacity="0.65" />
+
+          <path d="M 568 995 Q 452 976, 336 955" fill="none" stroke="#FFD166" strokeWidth="11" strokeLinecap="round" />
+          <path d="M 560 1185 Q 442 1086, 336 955" fill="none" stroke="#FF4D6D" strokeWidth="11" strokeLinecap="round" strokeDasharray="14 10" />
+
+          <circle cx="336" cy="955" r={24 + Math.sin(t * 6.5) * 4} fill="#FFD166" />
+          <circle cx="336" cy="955" r="10" fill="#061229" />
+
+          {impulsesUp.map((pt, i) => (
+            <circle key={`u${i}`} cx={pt.x} cy={pt.y} r="13" fill="#FFF3B0" stroke="#F59E0B" strokeWidth="4" />
+          ))}
+          {impulsesDown.map((pt, i) => (
+            <circle key={`d${i}`} cx={pt.x} cy={pt.y} r="13" fill="#FF4D6D" stroke="#FFE4E6" strokeWidth="4" />
+          ))}
+
+          <SparkleStar x={180} y={560} size={22} color="#4CC9F0" t={t} phase={0.6} />
+          <SparkleStar x={885} y={700} size={24} color="#FFD166" t={t} phase={1.8} />
+
+          <KurzTag px={455} py={495} lx={205} ly={495} label="OTAK BINGUNG" bg="#4CC9F0" fg="#061229" opacity={calloutOp} />
+          <KurzTag px={645} py={960} lx={865} ly={845} label="JANTUNG BAWAH" bg="#FFD166" fg="#061229" opacity={calloutOp} />
+          <KurzTag px={336} py={955} lx={195} ly={955} label="SARAF SAMA" bg="#FFD166" fg="#061229" opacity={calloutOp} />
+          <KurzTag px={560} py={1185} lx={845} ly={1255} label="NYERI ULU HATI" bg="#FF4D6D" fg="#FFFFFF" opacity={calloutOp} />
+        </g>
+
+        {irisIn > 0.02 && irisIn < 0.96 && (
+          <circle cx="540" cy="960" r={irisR} fill="none" stroke="#4CC9F0" strokeWidth="16" />
+        )}
       </g>
     </svg>
   );
 };
 
 // ---------------------------------------------------------------------------
-// ACT 6: PENUTUP HANGAT & PERISAI KESEHATAN (BAGIKAN KE KELUARGA)
+// ACT 6 (FULL-BLEED 1080x1920): PENUTUP HANGAT EMERALD + EDUKASI KELUARGA
 // ---------------------------------------------------------------------------
-const HeartFinalePaperLayer: React.FC<{
+const Act6FinaleFullBleed: React.FC<{
   t: number;
   actProgress: number;
+  irisIn: number;
   fps: number;
-  opacity: number;
-}> = ({ t, actProgress, fps, opacity }) => {
-  if (opacity <= 0.01) return null;
+}> = ({ t, actProgress, irisIn, fps }) => {
+  if (irisIn <= 0.01) return null;
 
-  const beat = getHeartbeatScale(t, 0.85);
-  const enter = smootherstep(clamp(actProgress * 2.2, 0, 1));
+  const irisR = lerp(20, 1460, irisIn);
+  const beat = getHeartbeatScale(t, 0.9);
+  const floatY = Math.sin(t * 2.4) * 10;
   const items = [
     "Kenali nyeri ulu hati & keringat dingin",
-    "Jangan tunda dengan kerokan saja",
-    "Segera cari pertolongan medis / IGD",
+    "Jangan tunda hanya dengan kerokan",
+    "Segera bawa ke IGD / pertolongan medis",
   ];
 
   return (
-    <div
-      style={{
-        position: "absolute",
-        inset: 0,
-        opacity,
-        display: "flex",
-        flexDirection: "column",
-        alignItems: "center",
-        pointerEvents: "none",
-      }}
-    >
-      <div
-        style={{
-          marginTop: 430,
-          width: 420,
-          height: 420,
-          transform: `scale(${lerp(0.84, 1.0, enter)})`,
-        }}
+    <AbsoluteFill style={{ pointerEvents: "none" }}>
+      <svg
+        viewBox="0 0 1080 1920"
+        style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }}
       >
-        <svg viewBox="0 0 500 500" style={{ width: "100%", height: "100%" }}>
-          <circle cx="250" cy="250" r="205" fill="rgba(6, 214, 160, 0.14)" />
-          <circle cx="250" cy="250" r="158" fill="rgba(6, 214, 160, 0.18)" />
-          <path
-            d="M 250 56 L 396 112 L 396 242 C 396 346, 334 414, 250 452 C 166 414, 104 346, 104 242 L 104 112 Z"
-            fill="rgba(4, 10, 20, 0.45)"
-            transform="translate(10 12)"
-          />
-          <path
-            d="M 250 56 L 396 112 L 396 242 C 396 346, 334 414, 250 452 C 166 414, 104 346, 104 242 L 104 112 Z"
-            fill="#059669"
-          />
-          <path
-            d="M 250 56 L 250 452 C 166 414, 104 346, 104 242 L 104 112 Z"
-            fill="#10B981"
-          />
-          <g transform={`translate(250 245) scale(${beat}) translate(-250 -245)`}>
-            <path
-              d="M 250 326 C 188 282, 154 242, 154 202 C 154 166, 182 142, 212 142 C 232 142, 244 152, 250 166 C 256 152, 268 142, 288 142 C 318 142, 346 166, 346 202 C 346 242, 312 282, 250 326 Z"
-              fill="#FFF1F2"
-            />
-            <path
-              d="M 250 326 C 188 282, 154 242, 154 202 C 154 166, 182 142, 212 142 C 232 142, 244 152, 250 166 Z"
-              fill="#FF4D6D"
-            />
-            <path
-              d="M 250 326 C 312 282, 346 242, 346 202 C 346 166, 318 142, 288 142 C 268 142, 256 152, 250 166 Z"
-              fill="#E11D48"
-            />
-          </g>
-        </svg>
-      </div>
+        <defs>
+          <clipPath id="k6Iris">
+            <circle cx="540" cy="760" r={irisR} />
+          </clipPath>
+          <radialGradient id="k6Bg" cx="50%" cy="38%" r="72%">
+            <stop offset="0%" stopColor="#06D6A0" />
+            <stop offset="52%" stopColor="#118AB2" />
+            <stop offset="100%" stopColor="#073B4C" />
+          </radialGradient>
+        </defs>
 
-      {/* 3 Poin Aksi Keluarga terpusat rapi di atas karakter & subtitle */}
-      <div
-        style={{
-          marginTop: 18,
-          width: 840,
-          display: "flex",
-          flexDirection: "column",
-          gap: 14,
-        }}
-      >
-        {items.map((txt, idx) => {
-          const itemSp = spring({
-            frame: Math.max(0, Math.round(actProgress * 4.5 * fps) - idx * 9),
-            fps,
-            config: { damping: 14, stiffness: 170 },
-          });
-          return (
-            <div
-              key={idx}
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 16,
-                padding: "16px 24px",
-                borderRadius: 18,
-                background: "rgba(7, 24, 30, 0.94)",
-                border: "2px solid #06D6A0",
-                transform: `translateX(${lerp(42, 0, itemSp)}px)`,
-                opacity: itemSp,
-              }}
-            >
-              <div
-                style={{
-                  width: 38,
-                  height: 38,
-                  borderRadius: 10,
-                  background: "#06D6A0",
-                  color: "#05181C",
-                  fontSize: 20,
-                  fontWeight: 900,
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  flexShrink: 0,
-                }}
-              >
-                {idx + 1}
-              </div>
-              <div style={{ fontSize: 25, fontWeight: 800, color: "#FFFFFF", lineHeight: 1.2 }}>
-                {txt}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </div>
+        <g clipPath="url(#k6Iris)">
+          <rect x="0" y="0" width="1080" height="1920" fill="url(#k6Bg)" />
+          <SunburstRays
+            cx={540}
+            cy={700}
+            radius={1350}
+            color="#FFFFFF"
+            opacity={0.14}
+            rotDeg={t * 6}
+            rayCount={14}
+          />
+
+          <path
+            d="M -40 1580 Q 320 1470, 680 1560 T 1140 1510 L 1140 1960 L -40 1960 Z"
+            fill="#052C3A"
+            opacity="0.72"
+          />
+
+          <ellipse cx="540" cy="968" rx="165" ry="24" fill="rgba(4, 24, 34, 0.36)" />
+
+          <g transform={`translate(540 ${705 + floatY})`}>
+            <circle cx="0" cy="0" r="245" fill="rgba(255, 255, 255, 0.14)" />
+            <path
+              d="M 0 -208 L 164 -146 L 164 4 C 164 122, 96 198, 0 242 C -96 198, -164 122, -164 4 L -164 -146 Z"
+              fill="rgba(4, 24, 34, 0.32)"
+              transform="translate(14 16)"
+            />
+            <path
+              d="M 0 -208 L 164 -146 L 164 4 C 164 122, 96 198, 0 242 C -96 198, -164 122, -164 4 L -164 -146 Z"
+              fill="#059669"
+            />
+            <path
+              d="M 0 -208 L 0 242 C -96 198, -164 122, -164 4 L -164 -146 Z"
+              fill="#10B981"
+            />
+            <g transform={`scale(${beat})`}>
+              <path
+                d="M 0 92 C -72 42, -112 -4, -112 -52 C -112 -92, -80 -120, -44 -120 C -20 -120, -6 -108, 0 -92 C 6 -108, 20 -120, 44 -120 C 80 -120, 112 -92, 112 -52 C 112 -4, 72 42, 0 92 Z"
+                fill="#FF4D6D"
+              />
+              <path
+                d="M 0 92 C 72 42, 112 -4, 112 -52 C 112 -92, 80 -120, 44 -120 C 20 -120, 6 -108, 0 -92 Z"
+                fill="#D90429"
+              />
+            </g>
+          </g>
+
+          <SparkleStar x={215} y={530} size={26} color="#FFF3B0" t={t} phase={0.4} />
+          <SparkleStar x={865} y={560} size={22} color="#FFD166" t={t} phase={1.5} />
+          <SparkleStar x={850} y={890} size={20} color="#FFFFFF" t={t} phase={2.7} />
+
+          {irisIn > 0.02 && irisIn < 0.96 && (
+            <circle cx="540" cy="760" r={irisR} fill="none" stroke="#FFF3B0" strokeWidth="18" />
+          )}
+        </g>
+      </svg>
+
+      {irisIn > 0.55 && (
+        <>
+          <div
+            style={{
+              position: "absolute",
+              top: 1020,
+              left: 72,
+              right: 72,
+              display: "flex",
+              flexDirection: "column",
+              gap: 16,
+              opacity: clamp((irisIn - 0.55) / 0.45, 0, 1),
+            }}
+          >
+            {items.map((txt, idx) => {
+              const sp = spring({
+                frame: Math.max(0, Math.round(actProgress * 4.5 * fps) - idx * 8),
+                fps,
+                config: { damping: 14, stiffness: 185 },
+              });
+              return (
+                <div
+                  key={idx}
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 18,
+                    padding: "18px 26px",
+                    borderRadius: 22,
+                    background: "#072B38",
+                    border: "3px solid #FFD166",
+                    transform: `translateY(${lerp(36, 0, sp)}px)`,
+                    opacity: sp,
+                  }}
+                >
+                  <div
+                    style={{
+                      width: 44,
+                      height: 44,
+                      borderRadius: 14,
+                      background: "#FFD166",
+                      color: "#072B38",
+                      fontSize: 24,
+                      fontWeight: 900,
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      flexShrink: 0,
+                    }}
+                  >
+                    {idx + 1}
+                  </div>
+                  <div
+                    style={{
+                      fontSize: 28,
+                      fontWeight: 900,
+                      color: "#FFFFFF",
+                      lineHeight: 1.2,
+                    }}
+                  >
+                    {txt}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Signature Host @bekti_2d PNG transparan hadir ramah di penutup */}
+          <div
+            style={{
+              position: "absolute",
+              bottom: 245,
+              left: 28,
+              opacity: clamp((irisIn - 0.65) / 0.35, 0, 1),
+              transform: `translateY(${Math.sin(t * 3.2) * 5}px)`,
+            }}
+          >
+            <Img
+              src={staticFile("poses/9.png")}
+              style={{ height: 270, objectFit: "contain" }}
+            />
+          </div>
+        </>
+      )}
+    </AbsoluteFill>
   );
 };
 
 // ---------------------------------------------------------------------------
-// KOMPONEN UTAMA: DUNIA KAMERA 2.5D MENGALIR PENUH (0 HARD CUT)
+// KOMPONEN UTAMA v6.0: FULL-BLEED KURZGESAGT 2.5D CINEMA
 // ---------------------------------------------------------------------------
 export const HeartJourneyWorld: React.FC<HeartJourneyProps> = ({
   series,
@@ -1210,41 +1331,11 @@ export const HeartJourneyWorld: React.FC<HeartJourneyProps> = ({
     [durationSeconds, captions]
   );
 
-  // Transisi kamera sinematik 1.8 - 2.0 detik antar-babak
-  const dive12 = smootherstep((nowSec - (cues.t1 - 1.0)) / 1.9);
-  const dive23 = smootherstep((nowSec - (cues.t2 - 0.85)) / 1.85);
-  const pull45 = smootherstep((nowSec - (cues.t4 - 0.95)) / 1.9);
-  const fade56 = smootherstep((nowSec - (cues.t5 - 0.75)) / 1.6);
-
-  const act1Opacity = 1 - dive12;
-  const act2Opacity = dive12 * (1 - clamp((dive23 - 0.35) / 0.65, 0, 1));
-  const tunnelIris = dive23 * (1 - pull45);
-  const tunnelOpacity = dive23 * (1 - pull45);
-  const act5Opacity = pull45 * (1 - fade56);
-  const act6Opacity = fade56;
-
-  // Evolusi warna latar mengalir lembut (tanpa kedipan)
-  const cAlert: [number, number, number] = [38, 13, 30];
-  const cHeart: [number, number, number] = [44, 12, 24];
-  const cPlaque: [number, number, number] = [40, 24, 12];
-  const cClot: [number, number, number] = [46, 10, 22];
-  const cNerve: [number, number, number] = [14, 24, 52];
-  const cHope: [number, number, number] = [8, 38, 34];
-
-  const ruptBlend = smootherstep((nowSec - cues.t3) / 1.2);
-  let bgTopColor = mixRgb(cAlert, cHeart, dive12);
-  if (nowSec >= cues.t2 - 1.0) {
-    bgTopColor = mixRgb(cHeart, cPlaque, dive23);
-  }
-  if (nowSec >= cues.t3) {
-    bgTopColor = mixRgb(cPlaque, cClot, ruptBlend);
-  }
-  if (nowSec >= cues.t4 - 1.0) {
-    bgTopColor = mixRgb(cClot, cNerve, pull45);
-  }
-  if (nowSec >= cues.t5 - 0.8) {
-    bgTopColor = mixRgb(cNerve, cHope, fade56);
-  }
+  // Transisi Lensa Pembesar & Iris Tajam (0% Double-Exposure Keruh)
+  const iris12 = smootherstep((nowSec - (cues.t1 - 0.55)) / 1.15);
+  const iris23 = smootherstep((nowSec - (cues.t2 - 0.5)) / 1.15);
+  const iris45 = smootherstep((nowSec - (cues.t4 - 0.55)) / 1.15);
+  const iris56 = smootherstep((nowSec - (cues.t5 - 0.5)) / 1.1);
 
   const steps = ["GEJALA", "KORONER", "PLAK", "SARAF", "TINDAKAN"];
   let activeAct = 0;
@@ -1259,91 +1350,59 @@ export const HeartJourneyWorld: React.FC<HeartJourneyProps> = ({
       step: 0,
       badge: "WASPADA GEJALA",
       headline: "BUKAN MASUK ANGIN",
-      accent: "#FF4D6D",
-      tags: ["NYERI ULU HATI", "KERINGAT DINGIN"],
+      pillBg: "#160A26",
+      pillFg: "#FFD166",
       start: cues.t0,
-      charShow: true,
-      pose: 2,
     },
     {
       step: 1,
       badge: "PROSES KORONER",
       headline: "ALIRAN DARAH TERHENTI",
-      accent: "#FFD166",
-      tags: ["ARTERI KORONER", "OTOT KURANG O2"],
+      pillBg: "#FFD166",
+      pillFg: "#1E0B36",
       start: cues.t1,
-      charShow: false,
-      pose: 4,
     },
     {
       step: 2,
       badge: "PENYEBAB UTAMA",
       headline: "PLAK KOLESTEROL MENUMPUK",
-      accent: "#F59E0B",
-      tags: ["DINDING MENYEMPIT", "SELAPUT RAPUH"],
+      pillBg: "#FFD166",
+      pillFg: "#1D0516",
       start: cues.t2,
-      charShow: false,
-      pose: 8,
     },
     {
       step: 3,
       badge: "MOMEN KRITIS",
       headline: "PLAK PECAH & MENYUMBAT",
-      accent: "#FF4D6D",
-      tags: ["GUMPALAN DARAH", "0% OKSIGEN"],
+      pillBg: "#FF4D6D",
+      pillFg: "#FFFFFF",
       start: cues.t3,
-      charShow: false,
-      pose: 2,
     },
     {
       step: 4,
       badge: "JEBAKAN SARAF",
       headline: "MIRIP ASAM LAMBUNG",
-      accent: "#4CC9F0",
-      tags: ["JANTUNG BAWAH", "JALUR SARAF SAMA"],
+      pillBg: "#4CC9F0",
+      pillFg: "#061229",
       start: cues.t4,
-      charShow: true,
-      pose: 4,
     },
     {
       step: 4,
       badge: "EDUKASI KELUARGA",
       headline: "JANGAN TERLAMBAT BERTINDAK",
-      accent: "#06D6A0",
-      tags: ["BAGIKAN INFO INI", "SELAMATKAN NYAWA"],
+      pillBg: "#FFD166",
+      pillFg: "#072B38",
       start: cues.t5,
-      charShow: true,
-      pose: 9,
     },
   ];
 
   const meta = actHeaders[activeAct];
-  const actLocalSec = Math.max(0, nowSec - meta.start);
-  const actLocalFrame = Math.round(actLocalSec * fps);
-
+  const actLocalFrame = Math.max(0, Math.round((nowSec - meta.start) * fps));
   const hudSpring = spring({
     frame: actLocalFrame,
     fps,
-    config: { damping: 14, stiffness: 185 },
+    config: { damping: 13, stiffness: 195 },
   });
-  const tag1Sp = spring({
-    frame: Math.max(0, actLocalFrame - Math.round(0.35 * fps)),
-    fps,
-    config: { damping: 13, stiffness: 200 },
-  });
-  const tag2Sp = spring({
-    frame: Math.max(0, actLocalFrame - Math.round(1.35 * fps)),
-    fps,
-    config: { damping: 13, stiffness: 200 },
-  });
-
-  const charSpring = spring({
-    frame: actLocalFrame,
-    fps,
-    config: { damping: 15, stiffness: 150 },
-  });
-  const charBobY = Math.sin(nowSec * 3.4) * 5;
-  const charTilt = Math.sin(nowSec * 2.0) * 1.3;
 
   const activeCaption = captions.find(
     (c) => nowSec >= c.start - 0.05 && nowSec <= c.end + 0.12
@@ -1354,27 +1413,22 @@ export const HeartJourneyWorld: React.FC<HeartJourneyProps> = ({
   const capSpring = spring({
     frame: capLocalFrame,
     fps,
-    config: { damping: 14, stiffness: 215 },
+    config: { damping: 14, stiffness: 220 },
   });
-
-  const farParallaxY = Math.sin(nowSec * 0.45) * 14;
-  const farParallaxX = (totalProgress - 0.5) * -90;
 
   const sfxMoments = [
     { at: 0, file: "sfx/sfx_boom.wav", vol: 0.30 },
-    { at: Math.max(0.2, cues.t1 - 0.5), file: "sfx/sfx_whoosh.wav", vol: 0.28 },
-    { at: Math.max(0.4, cues.t2 - 0.4), file: "sfx/sfx_whoosh.wav", vol: 0.28 },
-    { at: Math.max(0.6, cues.t3), file: "sfx/sfx_warning.wav", vol: 0.32 },
+    { at: Math.max(0.2, cues.t1 - 0.4), file: "sfx/sfx_whoosh.wav", vol: 0.28 },
+    { at: Math.max(0.4, cues.t2 - 0.35), file: "sfx/sfx_whoosh.wav", vol: 0.28 },
+    { at: Math.max(0.6, cues.t3), file: "sfx/sfx_warning.wav", vol: 0.34 },
     { at: Math.max(0.8, cues.t4 - 0.4), file: "sfx/sfx_whoosh.wav", vol: 0.26 },
     { at: Math.max(1.0, cues.t5), file: "sfx/sfx_ding.wav", vol: 0.30 },
   ];
 
-  const dotPct = totalProgress * 100;
-
   return (
     <AbsoluteFill
       style={{
-        backgroundColor: "#090D1E",
+        backgroundColor: "#0B1024",
         fontFamily: "'Segoe UI', Inter, system-ui, -apple-system, sans-serif",
         color: "#FFFFFF",
         overflow: "hidden",
@@ -1395,213 +1449,159 @@ export const HeartJourneyWorld: React.FC<HeartJourneyProps> = ({
         </Sequence>
       ))}
 
-      {/* LAPISAN 0: LATAR ATMOSFER & BENTUK KERTAS PARALAKS 0.3x */}
-      <AbsoluteFill
-        style={{
-          background: `radial-gradient(circle at 50% 44%, ${bgTopColor} 0%, #0C1226 58%, #060916 100%)`,
-        }}
-      />
-      <svg
-        viewBox="0 0 1080 1920"
-        style={{
-          position: "absolute",
-          inset: 0,
-          width: "100%",
-          height: "100%",
-          opacity: 0.42,
-          pointerEvents: "none",
-        }}
-      >
-        <g transform={`translate(${farParallaxX} ${farParallaxY})`}>
-          <circle cx="190" cy="460" r="240" fill="rgba(255,255,255,0.025)" />
-          <circle cx="920" cy="760" r="310" fill="rgba(255,255,255,0.025)" />
-          <circle cx="540" cy="1360" r="390" fill="rgba(255,255,255,0.02)" />
-        </g>
-      </svg>
+      {/* TUMPUKAN PANGGUNG FULL-BLEED 1080x1920 */}
+      {iris12 < 0.99 && (
+        <Act1CharacterFullBleed t={nowSec} dive12={iris12} />
+      )}
 
-      {/* LAPISAN 1: PANGGUNG DUNIA 2.5D TERPADU 900x900 (y: 435..1335, 0% OVERLAP) */}
-      <div
-        style={{
-          position: "absolute",
-          top: 435,
-          left: 90,
-          width: 900,
-          height: 900,
-          pointerEvents: "none",
-        }}
-      >
-        <TorsoPaperCutLayer
+      {iris12 > 0.01 && iris23 < 0.99 && (
+        <Act2MacroHeartFullBleed
           t={nowSec}
-          diveProgress={dive12}
-          opacity={act1Opacity}
-          calloutOp={smootherstep(clamp(nowSec / 1.1, 0, 1))}
+          actSec={Math.max(0, nowSec - cues.t1)}
+          actDur={Math.max(3, cues.t2 - cues.t1)}
+          irisIn={iris12}
+          lensToTunnel={iris23}
         />
-        <MacroHeartPaperLayer
-          t={nowSec}
-          enterProgress={dive12}
-          tunnelDiveProgress={dive23}
-          ischemiaProgress={smootherstep(
-            clamp((nowSec - cues.t1) / Math.max(2.5, cues.t2 - cues.t1), 0, 1)
-          )}
-          opacity={act2Opacity}
-          calloutOp={smootherstep(clamp((nowSec - cues.t1) / 1.0, 0, 1))}
-        />
-        <CoronaryTunnelPaperLayer
+      )}
+
+      {iris23 > 0.01 && iris45 < 0.99 && (
+        <Act34DiagonalArteryFullBleed
           t={nowSec}
           tunnelTime={Math.max(0, nowSec - cues.t2)}
           ruptureTime={nowSec - cues.t3}
-          irisOpen={tunnelIris}
+          irisOpen={iris23}
           fps={fps}
-          opacity={tunnelOpacity}
         />
-        <NervePathwayPaperLayer
+      )}
+
+      {iris45 > 0.01 && iris56 < 0.99 && (
+        <Act5NerveMapFullBleed
           t={nowSec}
           actProgress={clamp(
-            (nowSec - cues.t4) / Math.max(2.0, cues.t5 - cues.t4),
+            (nowSec - cues.t4) / Math.max(2, cues.t5 - cues.t4),
             0,
             1
           )}
-          opacity={act5Opacity}
+          irisIn={iris45}
         />
-      </div>
+      )}
 
-      {/* ACT 6 FINALE */}
-      <HeartFinalePaperLayer
-        t={nowSec}
-        actProgress={clamp(
-          (nowSec - cues.t5) / Math.max(2.0, cues.tEnd - cues.t5),
-          0,
-          1
-        )}
-        fps={fps}
-        opacity={act6Opacity}
-      />
+      {iris56 > 0.01 && (
+        <Act6FinaleFullBleed
+          t={nowSec}
+          actProgress={clamp(
+            (nowSec - cues.t5) / Math.max(2, cues.tEnd - cues.t5),
+            0,
+            1
+          )}
+          irisIn={iris56}
+          fps={fps}
+        />
+      )}
 
-      {/* BILAH PROGRES KONTEKSTUAL ATAS */}
+      {/* 1. GARIS PROGRES ULTRA-BERSIH DI TEPI ATAS */}
       <div
         style={{
           position: "absolute",
-          top: 50,
-          left: 44,
-          right: 44,
-          padding: "18px 24px 20px 24px",
-          borderRadius: 24,
-          background: "rgba(9, 14, 30, 0.94)",
-          border: "1.5px solid rgba(255,255,255,0.16)",
+          top: 0,
+          left: 0,
+          right: 0,
+          height: 10,
+          background: "rgba(9, 13, 30, 0.45)",
         }}
       >
         <div
           style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            marginBottom: 14,
+            width: `${totalProgress * 100}%`,
+            height: "100%",
+            background: "linear-gradient(90deg, #FFD166, #FF4D6D, #06D6A0)",
+          }}
+        />
+      </div>
+
+      {/* Indikator Seri & Tahapan Minimalis */}
+      <div
+        style={{
+          position: "absolute",
+          top: 42,
+          left: 44,
+          right: 44,
+          display: "flex",
+          justifyContent: "space-between",
+          alignItems: "center",
+        }}
+      >
+        <span
+          style={{
+            padding: "6px 16px",
+            borderRadius: 999,
+            background: "rgba(9, 13, 30, 0.72)",
+            fontSize: 18,
+            fontWeight: 900,
+            letterSpacing: 1.5,
+            color: "#FFD166",
           }}
         >
-          <span
-            style={{
-              fontSize: 20,
-              fontWeight: 900,
-              letterSpacing: 1.8,
-              color: meta.accent,
-            }}
-          >
-            ● {series}
-          </span>
-          <span
-            style={{
-              fontSize: 19,
-              fontWeight: 700,
-              color: "#CBD5E1",
-              letterSpacing: 1.2,
-            }}
-          >
-            SERANGAN JANTUNG
-          </span>
-        </div>
-
-        <div style={{ position: "relative", height: 22, display: "flex", alignItems: "center" }}>
-          <div
-            style={{
-              width: "100%",
-              height: 5,
-              borderRadius: 99,
-              background: "rgba(255,255,255,0.18)",
-              overflow: "hidden",
-            }}
-          >
-            <div
-              style={{
-                width: `${dotPct}%`,
-                height: "100%",
-                background: `linear-gradient(90deg, #FF4D6D, ${meta.accent}, #FFD166)`,
-              }}
-            />
-          </div>
-          <div
-            style={{
-              position: "absolute",
-              left: `${dotPct}%`,
-              transform: "translateX(-50%)",
-              width: 20,
-              height: 20,
-              borderRadius: "50%",
-              background: "#FFD166",
-              border: "3px solid #090D1E",
-            }}
-          />
-        </div>
+          ● {series}
+        </span>
 
         <div
           style={{
             display: "flex",
-            justifyContent: "space-between",
-            marginTop: 8,
+            gap: 10,
+            padding: "6px 16px",
+            borderRadius: 999,
+            background: "rgba(9, 13, 30, 0.68)",
           }}
         >
-          {steps.map((label, idx) => {
-            const isActive = idx === meta.step;
-            const isPassed = idx < meta.step;
-            return (
-              <span
-                key={idx}
-                style={{
-                  fontSize: 18,
-                  fontWeight: isActive ? 900 : 600,
-                  color: isActive ? "#FFD166" : isPassed ? "#E2E8F0" : "#64748B",
-                  letterSpacing: 0.8,
-                }}
-              >
-                {label}
-              </span>
-            );
-          })}
+          {steps.map((lbl, idx) => (
+            <span
+              key={idx}
+              style={{
+                fontSize: 15,
+                fontWeight: idx === meta.step ? 900 : 600,
+                color:
+                  idx === meta.step
+                    ? "#FFD166"
+                    : idx < meta.step
+                    ? "#FFFFFF"
+                    : "rgba(255,255,255,0.42)",
+                letterSpacing: 0.6,
+              }}
+            >
+              {lbl}
+            </span>
+          ))}
         </div>
       </div>
 
-      {/* HEADLINE & MICRO-TAGS PER BABAK */}
+      {/* 2. JUDUL KURZGESAGT TEGAS & BERSIH */}
       <div
         style={{
           position: "absolute",
-          top: 212,
+          top: 122,
           left: 44,
           right: 44,
           display: "flex",
           flexDirection: "column",
           alignItems: "center",
-          transform: `translateY(${lerp(-18, 0, hudSpring)}px)`,
+          transform: `translateY(${lerp(-20, 0, hudSpring)}px) scale(${lerp(
+            0.94,
+            1,
+            hudSpring
+          )})`,
           opacity: hudSpring,
         }}
       >
         <div
           style={{
-            padding: "7px 22px",
+            padding: "8px 24px",
             borderRadius: 999,
-            background: meta.accent,
-            color: "#090D1E",
-            fontSize: 21,
+            background: meta.pillBg,
+            color: meta.pillFg,
+            fontSize: 22,
             fontWeight: 900,
-            letterSpacing: 1.6,
+            letterSpacing: 1.8,
             marginBottom: 12,
           }}
         >
@@ -1609,127 +1609,71 @@ export const HeartJourneyWorld: React.FC<HeartJourneyProps> = ({
         </div>
         <div
           style={{
-            fontSize: 48,
+            fontSize: 54,
             fontWeight: 900,
             textAlign: "center",
-            lineHeight: 1.12,
+            lineHeight: 1.1,
             color: "#FFFFFF",
-            textShadow: "0 3px 10px rgba(0,0,0,0.75)",
+            textShadow:
+              "0 6px 0 rgba(9, 13, 30, 0.85), 0 12px 24px rgba(9, 13, 30, 0.55)",
+            maxWidth: 980,
           }}
         >
           {meta.headline}
         </div>
-
-        <div style={{ display: "flex", gap: 14, marginTop: 14 }}>
-          <div
-            style={{
-              padding: "7px 18px",
-              borderRadius: 999,
-              background: "rgba(9, 14, 30, 0.94)",
-              border: `2px solid ${meta.accent}`,
-              color: "#FFFFFF",
-              fontSize: 20,
-              fontWeight: 900,
-              transform: `scale(${tag1Sp})`,
-              opacity: tag1Sp,
-            }}
-          >
-            ⚡ {meta.tags[0]}
-          </div>
-          <div
-            style={{
-              padding: "7px 18px",
-              borderRadius: 999,
-              background: meta.accent,
-              color: "#090D1E",
-              fontSize: 20,
-              fontWeight: 900,
-              transform: `scale(${tag2Sp})`,
-              opacity: tag2Sp,
-            }}
-          >
-            ★ {meta.tags[1]}
-          </div>
-        </div>
       </div>
 
-      {/* KARAKTER @bekti_2d PNG TRANSPARAN MURNI */}
-      {meta.charShow && (
-        <div
-          style={{
-            position: "absolute",
-            bottom: 290,
-            left: 22,
-            transform: `translateX(${lerp(-95, 0, charSpring)}px) translateY(${charBobY}px) rotate(${charTilt}deg)`,
-            opacity: charSpring,
-            pointerEvents: "none",
-          }}
-        >
-          <Img
-            src={staticFile(`poses/${meta.pose}.png`)}
-            style={{
-              height: 295,
-              objectFit: "contain",
-            }}
-          />
-        </div>
-      )}
-
-      {/* SUBTITLE KARAOKE CEPAT WHISPER AI */}
+      {/* 3. SUBTITLE KARAOKE BERSIH TANPA KOTAK HITAM */}
       {activeCaption && (
         <div
           style={{
             position: "absolute",
-            bottom: 112,
-            left: 44,
-            right: 44,
+            bottom: 128,
+            left: 52,
+            right: 52,
             display: "flex",
             justifyContent: "center",
-            transform: `scale(${lerp(0.93, 1, capSpring)})`,
+            transform: `scale(${lerp(0.92, 1, capSpring)})`,
           }}
         >
           <div
             style={{
-              padding: "20px 30px",
-              borderRadius: 24,
-              background: "rgba(7, 11, 24, 0.94)",
-              border: "1.5px solid rgba(255,255,255,0.18)",
+              fontSize: 50,
+              fontWeight: 900,
+              lineHeight: 1.24,
+              display: "flex",
+              flexWrap: "wrap",
+              justifyContent: "center",
+              gap: "8px 18px",
               maxWidth: 960,
               textAlign: "center",
             }}
           >
-            <div
-              style={{
-                fontSize: 44,
-                fontWeight: 900,
-                lineHeight: 1.3,
-                display: "flex",
-                flexWrap: "wrap",
-                justifyContent: "center",
-                gap: "8px 20px",
-              }}
-            >
-              {activeCaption.words.map((w, idx) => {
-                const isSpeaking = nowSec >= w.start - 0.04 && nowSec <= w.end + 0.06;
-                const isSpoken = nowSec > w.end + 0.06;
-                return (
-                  <span
-                    key={idx}
-                    style={{
-                      color: isSpeaking
-                        ? "#FFD166"
-                        : isSpoken
-                        ? "#FFFFFF"
-                        : "#CBD5E1",
-                      transform: isSpeaking ? "scale(1.07)" : "scale(1.0)",
-                      display: "inline-block",
-                    }}
-                  >
-                    {w.word}
-                  </span>
-                );
-              })}
-            </div>
+            {activeCaption.words.map((w, idx) => {
+              const isSpeaking =
+                nowSec >= w.start - 0.04 && nowSec <= w.end + 0.06;
+              const isSpoken = nowSec > w.end + 0.06;
+              return (
+                <span
+                  key={idx}
+                  style={{
+                    color: isSpeaking
+                      ? "#FFD166"
+                      : isSpoken
+                      ? "#FFFFFF"
+                      : "#E2E8F0",
+                    transform: isSpeaking ? "scale(1.09)" : "scale(1.0)",
+                    display: "inline-block",
+                    WebkitTextStroke: "2.5px #090D1E",
+                    paintOrder: "stroke fill",
+                    textShadow:
+                      "0 5px 0 #090D1E, 3px 3px 0 #090D1E, -3px 3px 0 #090D1E, 0 -2px 0 #090D1E",
+                  }}
+                >
+                  {w.word}
+                </span>
+              );
+            })}
           </div>
         </div>
       )}
